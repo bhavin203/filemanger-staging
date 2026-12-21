@@ -61,8 +61,11 @@ export async function issueUploadUrl(userId: string, uploadId: string) {
     const upload = result.rows[0];
     if (!upload) throw new ApiError(404,'NOT_FOUND','Upload not found.');
     if (upload.state !== 'PENDING' || upload.expires_at <= upload.signing_time) throw new ApiError(410,'UPLOAD_EXPIRED','Upload is unavailable.');
-    const entitlement = await client.query("SELECT 1 FROM entitlements WHERE user_id=$1 AND status='ACTIVE' AND valid_until>clock_timestamp()", [userId]);
-    if (!entitlement.rowCount) throw new ApiError(403,'SUBSCRIPTION_REQUIRED','Active subscription required.');
+    const available = await client.query(
+      'SELECT 1 FROM storage_accounts WHERE user_id=$1 AND reserved_bytes >= $2 AND used_bytes + $2 <= quota_bytes',
+      [userId, upload.expected_bytes],
+    );
+    if (!available.rowCount) throw new ApiError(403, 'QUOTA_EXCEEDED', 'Cloud storage quota exceeded.');
 
     const signingDate = new Date(Math.floor(upload.signing_time.getTime() / 1000) * 1000);
     const expiresIn = Math.min(900, Math.floor((upload.expires_at.getTime() - signingDate.getTime()) / 1000));
@@ -82,5 +85,9 @@ export async function issueUploadUrl(userId: string, uploadId: string) {
 }
 export async function head(key:string) { return r2.send(new HeadObjectCommand({Bucket:bucket,Key:key})); }
 export async function remove(key:string) { return r2.send(new DeleteObjectCommand({Bucket:bucket,Key:key})); }
-export async function signedGet(key:string) { return getSignedUrl(r2,new GetObjectCommand({Bucket:bucket,Key:key}),{expiresIn:300}); }
+export async function signedGet(key: string) {
+  return getSignedUrl(r2, new GetObjectCommand({
+    Bucket: bucket, Key: key, ResponseContentDisposition: 'attachment',
+  }), { expiresIn: 300 });
+}
 export function uploadView(row: any) { return { uploadId:row.id,state:row.state,expiresAt:row.expires_at,expectedBytes:String(row.expected_bytes),nodeId:row.node_id }; }

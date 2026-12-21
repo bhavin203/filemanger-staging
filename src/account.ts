@@ -1,4 +1,4 @@
-import { ApiError, db, failure, json, owner } from './server';
+import { ApiError, db } from './server';
 import type { PoolClient } from 'pg';
 
 export async function atomic<T>(work:(c:PoolClient)=>Promise<T>) {
@@ -13,21 +13,18 @@ export async function atomic<T>(work:(c:PoolClient)=>Promise<T>) {
 }
 
 export async function account(user:string) {
-  const {rows:[a]}=await db.query(`SELECT u.app_account_token,e.plan_id,e.status,e.valid_until,e.quota_bytes,
-    s.used_bytes,s.reserved_bytes,e.status='ACTIVE' AND e.valid_until>now() AS active,
-    e.recovery_until>now() AS recovery FROM users u JOIN storage_accounts s ON s.user_id=u.id
-    LEFT JOIN entitlements e ON e.user_id=u.id WHERE u.id=$1`,[user]);
-  if(!a) throw new ApiError(503,'STORAGE_UNAVAILABLE','Storage account unavailable.');
-  const quota=a.active ? BigInt(a.quota_bytes) : 0n;
-  const free=quota-BigInt(a.used_bytes)-BigInt(a.reserved_bytes);
-  return {appAccountToken:a.app_account_token,plan:a.plan_id ?? (a.active?'unassigned':'free'),
-    status:a.active?'active':a.status==='ACTIVE'?'expired':a.status?.toLowerCase() ?? 'free',
-    validUntil:a.valid_until,quotaBytes:String(quota),usedBytes:a.used_bytes,reservedBytes:a.reserved_bytes,
-    availableBytes:String(free>0n?free:0n),uploadAllowed:free>0n,downloadAllowed:Boolean(a.active||a.recovery)};
-}
-
-export async function readAccount(req:Request) {
-  try {return json(await account(await owner(req)))} catch(e){return failure(e)}
+  const { rows: [storage] } = await db.query(
+    'SELECT quota_bytes, used_bytes, reserved_bytes FROM storage_accounts WHERE user_id=$1', [user],
+  );
+  if (!storage) throw new ApiError(503, 'STORAGE_UNAVAILABLE', 'Storage account unavailable.');
+  const remaining = BigInt(storage.quota_bytes) - BigInt(storage.used_bytes) - BigInt(storage.reserved_bytes);
+  return {
+    quotaBytes: storage.quota_bytes,
+    usedBytes: storage.used_bytes,
+    reservedBytes: storage.reserved_bytes,
+    availableBytes: String(remaining > 0n ? remaining : 0n),
+    uploadAllowed: remaining > 0n,
+  };
 }
 
 export async function limit(bucket:string,max:number) {

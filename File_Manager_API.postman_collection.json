@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "File Manager Cloud - Local API",
-    "description": "Apply migrations 001-003. Use a private local environment with test_token from dev:seed or Apple sign-in. For native sign-in send SHA256(nonce) in lowercase hex to Apple, then supply identityToken and authorizationCode. For purchases use appAccountToken with StoreKit and set signedTransaction to the signed transaction JWS. Keep tokens and signed URLs private.",
+    "name": "File Manager Cloud - Firebase Login and Files",
+    "description": "Apply migration 006 after migration 005. Set firebase_id_token to a real Firebase ID token and authid to its UID in a private Postman environment. Login and refresh save the 24-hour backend access token to test_token. File routes use test_token.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -17,7 +17,7 @@
   "variable": [
     {
       "key": "base_url",
-      "value": "http://localhost:3000/api/v1"
+      "value": "https://filemanger-staging.vercel.app/api/v1"
     },
     {
       "key": "file_name",
@@ -30,52 +30,26 @@
     {
       "key": "file_content_type",
       "value": "text/plain"
+    },
+    {
+      "key": "provider",
+      "value": "apple"
+    },
+    {
+      "key": "authid",
+      "value": ""
+    },
+    {
+      "key": "user_type",
+      "value": "Pro"
     }
   ],
   "item": [
     {
-      "name": "Account and Apple subscriptions",
+      "name": "Login and refresh",
       "item": [
         {
-          "name": "Get entitlement",
-          "request": {
-            "method": "GET",
-            "url": "{{base_url}}/me/entitlement"
-          }
-        },
-        {
-          "name": "Get storage usage",
-          "request": {
-            "method": "GET",
-            "url": "{{base_url}}/storage/usage"
-          }
-        },
-        {
-          "name": "Verify StoreKit purchase",
-          "request": {
-            "method": "POST",
-            "url": "{{base_url}}/subscriptions/verify",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\"signedTransaction\":\"{{signedTransaction}}\"}"
-            }
-          }
-        },
-        {
-          "name": "Get Apple challenge",
-          "request": {
-            "method": "POST",
-            "url": "{{base_url}}/auth/challenge",
-            "auth": {
-              "type": "noauth"
-            }
-          },
+          "name": "1. Login (Apple or Google)",
           "event": [
             {
               "listen": "test",
@@ -83,22 +57,25 @@
                 "type": "text/javascript",
                 "exec": [
                   "if (pm.response.code === 200) {",
-                  "  const data = pm.response.json().data[0];",
-                  "  pm.environment.set('challengeId',data.challengeId);",
-                  "  pm.environment.set('nonce',data.nonce);",
+                  "  const session = pm.response.json().data[0];",
+                  "  pm.environment.set(\"test_token\", session.accessToken);",
                   "}"
                 ]
               }
             }
-          ]
-        },
-        {
-          "name": "Sign in with Apple",
+          ],
           "request": {
             "method": "POST",
-            "url": "{{base_url}}/auth/apple",
+            "url": "{{base_url}}/auth/login",
             "auth": {
-              "type": "noauth"
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{firebase_id_token}}",
+                  "type": "string"
+                }
+              ]
             },
             "header": [
               {
@@ -108,9 +85,17 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"identityToken\":\"{{identityToken}}\",\"authorizationCode\":\"{{authorizationCode}}\",\"challengeId\":\"{{challengeId}}\"}"
+              "raw": "{\n  \"provider\": \"{{provider}}\",\n  \"authid\": \"{{authid}}\",\n  \"user_type\": \"{{user_type}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
-          },
+          }
+        },
+        {
+          "name": "2. Refresh backend JWT",
           "event": [
             {
               "listen": "test",
@@ -118,22 +103,25 @@
                 "type": "text/javascript",
                 "exec": [
                   "if (pm.response.code === 200) {",
-                  "  const data = pm.response.json().data[0];",
-                  "  pm.environment.set('test_token',data.accessToken);",
-                  "  pm.environment.set('refreshToken',data.refreshToken);",
+                  "  const session = pm.response.json().data[0];",
+                  "  pm.environment.set(\"test_token\", session.accessToken);",
                   "}"
                 ]
               }
             }
-          ]
-        },
-        {
-          "name": "Refresh access token",
+          ],
           "request": {
             "method": "POST",
             "url": "{{base_url}}/auth/refresh",
             "auth": {
-              "type": "noauth"
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{firebase_id_token}}",
+                  "type": "string"
+                }
+              ]
             },
             "header": [
               {
@@ -143,30 +131,49 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"refreshToken\":\"{{refreshToken}}\"}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (pm.response.code === 200) {",
-                  "  const data = pm.response.json().data[0];",
-                  "  pm.environment.set('test_token',data.accessToken);",
-                  "  pm.environment.set('refreshToken',data.refreshToken);",
-                  "}"
-                ]
+              "raw": "{\n  \"authid\": \"{{authid}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
               }
             }
-          ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "User details and files",
+      "item": [
+        {
+          "name": "Get my user details",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/users/details"
+          }
         },
         {
-          "name": "Log out",
+          "name": "List my files",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/files?limit=50"
+          }
+        },
+        {
+          "name": "Get download URL by filename",
           "request": {
             "method": "POST",
-            "url": "{{base_url}}/auth/logout"
+            "url": "{{base_url}}/files/download-url",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fileName\": \"{{file_name}}\"\n}"
+            }
           }
         }
       ]
@@ -369,41 +376,6 @@
         "header": [],
         "url": "{{base_url}}/uploads/{{upload_id}}/abort",
         "description": "First run Init upload again to get a fresh pending upload ID. Run Abort on that new upload."
-      }
-    },
-    {
-      "name": "7. Run cleanup job",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test(\"Cleanup job returns counts\", function () {",
-              "    pm.response.to.have.status(200);",
-              "    const result = pm.response.json().data[0];",
-              "    pm.expect(result.cleaned).to.be.a('number');",
-              "    pm.expect(result.failed).to.equal(0);",
-              "});"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "GET",
-        "header": [],
-        "url": "{{base_url}}/internal/jobs/run",
-        "auth": {
-          "type": "bearer",
-          "bearer": [
-            {
-              "key": "token",
-              "value": "{{cron_secret}}",
-              "type": "string"
-            }
-          ]
-        },
-        "description": "Uses the server CRON_SECRET. Cleanup may return zero immediately after abort because it waits for any signed URL to expire plus the cleanup grace period."
       }
     }
   ]

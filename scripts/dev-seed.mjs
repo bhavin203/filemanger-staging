@@ -11,8 +11,7 @@ const db = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: { reje
 try {
   await db.query('INSERT INTO users(id) VALUES($1)', [user]);
   await db.query("INSERT INTO sessions(id,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')", [session,user]);
-  await db.query("INSERT INTO entitlements(user_id,status,quota_bytes,valid_until) VALUES($1,'ACTIVE',25000000000,now()+interval '1 day')", [user]);
-  await db.query('INSERT INTO storage_accounts(user_id) VALUES($1)', [user]);
+  await db.query('INSERT INTO storage_accounts(user_id,quota_bytes) VALUES($1,25000000000)', [user]);
   const now = Math.floor(Date.now()/1000);
   const b64 = x => Buffer.from(JSON.stringify(x)).toString('base64url');
   const header = { alg: 'RS256', typ: 'JWT', kid: process.env.AUTH_JWT_KEY_ID };

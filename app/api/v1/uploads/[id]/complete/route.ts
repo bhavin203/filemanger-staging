@@ -48,7 +48,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const client = await db.connect();
     try {
       await client.query('BEGIN');
-      const account = await client.query('SELECT used_bytes,reserved_bytes FROM storage_accounts WHERE user_id=$1 FOR UPDATE', [user]);
+      const account = await client.query('SELECT used_bytes,reserved_bytes,quota_bytes FROM storage_accounts WHERE user_id=$1 FOR UPDATE', [user]);
       const result = await client.query(
         `SELECT *, expires_at<=clock_timestamp() AS expired FROM uploads WHERE id=$1 AND finalization_token=$2 AND state='FINALIZING'
          AND finalization_lease_until>clock_timestamp() FOR UPDATE`,
@@ -60,10 +60,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       if (!storage || BigInt(storage.reserved_bytes) < BigInt(current.expected_bytes)) {
         throw new ApiError(503, 'STORAGE_UNAVAILABLE', 'Storage account unavailable.');
       }
-      const entitlement = await client.query(
-        "SELECT quota_bytes FROM entitlements WHERE user_id=$1 AND status='ACTIVE' AND valid_until>clock_timestamp()",
-        [user],
-      );
       const parent = current.parent_id ? await client.query(
         "SELECT 1 FROM nodes WHERE id=$1 AND user_id=$2 AND kind='FOLDER' AND state='ACTIVE' FOR SHARE",
         [current.parent_id, user],
@@ -72,8 +68,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       let rejection: ApiError | undefined;
       if (current.expired) rejection = new ApiError(410, 'UPLOAD_EXPIRED', 'Upload has expired.');
       else if (!matches) rejection = new ApiError(409, 'UPLOAD_MISMATCH', 'Uploaded object does not match declared metadata.');
-      else if (!entitlement.rowCount) rejection = new ApiError(403, 'SUBSCRIPTION_REQUIRED', 'Active subscription required.');
-      else if (BigInt(storage.used_bytes) + BigInt(current.expected_bytes) > BigInt(entitlement.rows[0].quota_bytes)) {
+      else if (BigInt(storage.used_bytes) + BigInt(current.expected_bytes) > BigInt(storage.quota_bytes)) {
         rejection = new ApiError(403, 'QUOTA_EXCEEDED', 'Cloud storage quota exceeded.');
       } else if (parent && !parent.rowCount) rejection = new ApiError(409, 'PARENT_CHANGED', 'Destination folder is unavailable.');
       if (rejection) {
