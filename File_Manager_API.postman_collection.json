@@ -1,0 +1,410 @@
+{
+  "info": {
+    "name": "File Manager Cloud - Local API",
+    "description": "Apply migrations 001-003. Use a private local environment with test_token from dev:seed or Apple sign-in. For native sign-in send SHA256(nonce) in lowercase hex to Apple, then supply identityToken and authorizationCode. For purchases use appAccountToken with StoreKit and set signedTransaction to the signed transaction JWS. Keep tokens and signed URLs private.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{test_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:3000/api/v1"
+    },
+    {
+      "key": "file_name",
+      "value": "filemanager-smoke.txt"
+    },
+    {
+      "key": "file_size_bytes",
+      "value": "17"
+    },
+    {
+      "key": "file_content_type",
+      "value": "text/plain"
+    }
+  ],
+  "item": [
+    {
+      "name": "Account and Apple subscriptions",
+      "item": [
+        {
+          "name": "Get entitlement",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/me/entitlement"
+          }
+        },
+        {
+          "name": "Get storage usage",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/storage/usage"
+          }
+        },
+        {
+          "name": "Verify StoreKit purchase",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/subscriptions/verify",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"signedTransaction\":\"{{signedTransaction}}\"}"
+            }
+          }
+        },
+        {
+          "name": "Get Apple challenge",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/auth/challenge",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json().data[0];",
+                  "  pm.environment.set('challengeId',data.challengeId);",
+                  "  pm.environment.set('nonce',data.nonce);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sign in with Apple",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/auth/apple",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"identityToken\":\"{{identityToken}}\",\"authorizationCode\":\"{{authorizationCode}}\",\"challengeId\":\"{{challengeId}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json().data[0];",
+                  "  pm.environment.set('test_token',data.accessToken);",
+                  "  pm.environment.set('refreshToken',data.refreshToken);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh access token",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/auth/refresh",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"refreshToken\":\"{{refreshToken}}\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json().data[0];",
+                  "  pm.environment.set('test_token',data.accessToken);",
+                  "  pm.environment.set('refreshToken',data.refreshToken);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Log out",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Init upload",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Returns a pending upload and signed URL\", function () {",
+              "    pm.response.to.have.status(201);",
+              "    const upload = pm.response.json().data[0];",
+              "    pm.expect(upload.state).to.equal('PENDING');",
+              "    pm.expect(upload.uploadId).to.be.a('string');",
+              "    pm.expect(upload.url).to.be.a('string');",
+              "    pm.expect(upload.headers['Content-Length']).to.be.a('string');",
+              "    pm.environment.set('upload_id', upload.uploadId);",
+              "    pm.environment.set('upload_url', upload.url);",
+              "    pm.environment.set('upload_content_type', upload.headers['Content-Type']);",
+              "    pm.environment.set('upload_content_length', upload.headers['Content-Length']);",
+              "    pm.environment.set('upload_if_none_match', upload.headers['If-None-Match']);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{$guid}}"
+          }
+        ],
+        "url": "{{base_url}}/uploads/init",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"{{file_name}}\",\n  \"parentId\": null,\n  \"sizeBytes\": \"{{file_size_bytes}}\",\n  \"contentType\": \"{{file_content_type}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "description": "Creates a pending upload. For an intentional retry of the same request, replace the dynamic Idempotency-Key with a fixed UUID and send the same request twice."
+      }
+    },
+    {
+      "name": "2. Get upload status",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Returns status for the current upload\", function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(pm.response.json().data[0].uploadId).to.equal(pm.environment.get('upload_id'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/uploads/{{upload_id}}"
+      }
+    },
+    {
+      "name": "3. Renew upload URL (optional)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Returns a pending upload and signed URL\", function () {",
+              "    pm.response.to.have.status(200);",
+              "    const upload = pm.response.json().data[0];",
+              "    pm.expect(upload.state).to.equal('PENDING');",
+              "    pm.expect(upload.uploadId).to.be.a('string');",
+              "    pm.expect(upload.url).to.be.a('string');",
+              "    pm.expect(upload.headers['Content-Length']).to.be.a('string');",
+              "    pm.environment.set('upload_id', upload.uploadId);",
+              "    pm.environment.set('upload_url', upload.url);",
+              "    pm.environment.set('upload_content_type', upload.headers['Content-Type']);",
+              "    pm.environment.set('upload_content_length', upload.headers['Content-Length']);",
+              "    pm.environment.set('upload_if_none_match', upload.headers['If-None-Match']);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{base_url}}/uploads/{{upload_id}}/url",
+        "description": "Run while the session is pending if you need a fresh URL. A successful response replaces the saved URL and headers."
+      }
+    },
+    {
+      "name": "4. PUT file to R2",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"R2 accepted the file\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableUrlEncoding": true,
+        "followRedirects": false
+      },
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "{{upload_content_type}}"
+          },
+          {
+            "key": "Content-Length",
+            "value": "{{upload_content_length}}"
+          },
+          {
+            "key": "If-None-Match",
+            "value": "{{upload_if_none_match}}"
+          }
+        ],
+        "url": "{{upload_url}}",
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "file",
+          "file": {
+            "src": null
+          }
+        },
+        "description": "Under Body > binary, select the exact file whose size you supplied to Init upload."
+      }
+    },
+    {
+      "name": "5. Complete upload",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Upload is committed\", function () {",
+              "    pm.response.to.have.status(200);",
+              "    const upload = pm.response.json().data[0];",
+              "    pm.expect(upload.state).to.equal('COMPLETED');",
+              "    pm.expect(upload.nodeId).to.be.a('string');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{base_url}}/uploads/{{upload_id}}/complete",
+        "description": "Send after the R2 PUT succeeds. Send again for the same upload ID to check that the node ID stays the same."
+      }
+    },
+    {
+      "name": "6. Abort a separate pending upload",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Upload is cancelled or awaiting cleanup\", function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(pm.response.json().data[0].state).to.be.oneOf(['CLEANUP_PENDING', 'ABORTED']);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{base_url}}/uploads/{{upload_id}}/abort",
+        "description": "First run Init upload again to get a fresh pending upload ID. Run Abort on that new upload."
+      }
+    },
+    {
+      "name": "7. Run cleanup job",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Cleanup job returns counts\", function () {",
+              "    pm.response.to.have.status(200);",
+              "    const result = pm.response.json().data[0];",
+              "    pm.expect(result.cleaned).to.be.a('number');",
+              "    pm.expect(result.failed).to.equal(0);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/internal/jobs/run",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{cron_secret}}",
+              "type": "string"
+            }
+          ]
+        },
+        "description": "Uses the server CRON_SECRET. Cleanup may return zero immediately after abort because it waits for any signed URL to expire plus the cleanup grace period."
+      }
+    }
+  ]
+}

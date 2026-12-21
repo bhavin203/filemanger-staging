@@ -1,0 +1,86 @@
+import { Pool } from 'pg';
+import { jwtVerify, importSPKI } from 'jose';
+import { S3Client, PutObjectCommand, HeadObjectCommand, DeleteObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
+
+export const db = new Pool({ connectionString: process.env.DATABASE_URL, max: 5, ssl: { rejectUnauthorized: true } });
+const r2 = new S3Client({ region: 'auto', endpoint: process.env.R2_ENDPOINT, credentials: { accessKeyId: process.env.R2_ACCESS_KEY_ID ?? '', secretAccessKey: process.env.R2_SECRET_ACCESS_KEY ?? '' }, requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' });
+const bucket = process.env.R2_BUCKET ?? '';
+export const input = z.object({ name: z.string().min(1).max(255).refine(x => x.trim() !== '' && x !== '.' && x !== '..' && !/[\\/\u0000-\u001f\u007f]/u.test(x)), parentId: z.uuid().nullable().default(null), sizeBytes: z.string().regex(/^[1-9]\d{0,9}$/).transform(BigInt).refine(x => x <= 5_000_000_000n), contentType: z.string().min(1).max(200).regex(/^[\x20-\x7e]+$/), replaceFileId: z.null().optional(), expectedRevision: z.null().optional() });
+export class ApiError extends Error { constructor(public status: number, public code: string, message: string) { super(message); } }
+export function failure(error: unknown): Response {
+  const problem = error instanceof ApiError
+    ? error
+    : new ApiError(503, 'SERVICE_UNAVAILABLE', 'Please retry later.');
+  return Response.json({ isError: true, data: [], message: problem.message }, {
+    status: problem.status,
+    headers: {
+      'Cache-Control': 'no-store',
+      'X-Error-Code': problem.code,
+      'X-Request-ID': randomUUID(),
+    },
+  });
+}
+
+export function json(data: unknown, status = 200): Response {
+  const items = Array.isArray(data) ? data : data == null ? [] : [data];
+  return Response.json({ isError: false, data: items, message: 'Success.' }, {
+    status,
+    headers: { 'Cache-Control': 'no-store' },
+  });
+}
+export async function owner(req: Request): Promise<string> {
+  const match = /^Bearer (.+)$/.exec(req.headers.get('authorization') ?? '');
+  if (!match) throw new ApiError(401,'UNAUTHORIZED','Sign in required.');
+  const issuer = process.env.AUTH_JWT_ISSUER;
+  const audience = process.env.AUTH_JWT_AUDIENCE;
+  const publicKey = process.env.AUTH_JWT_PUBLIC_KEY;
+  if (!issuer || !audience || !publicKey) throw new ApiError(503,'AUTH_UNAVAILABLE','Sign in is temporarily unavailable.');
+  const key = await importSPKI(publicKey.replace(/\\n/g,'\n'),'RS256');
+  const keyId = process.env.AUTH_JWT_KEY_ID;
+  let userId: string;
+  let sessionId: string;
+  try {
+    const { payload, protectedHeader } = await jwtVerify(match[1], key, { algorithms: ['RS256'], issuer, audience, requiredClaims: ['exp', 'sub', 'sid'] });
+    if (keyId && keyId !== protectedHeader.kid) throw Error('key ID');
+    userId = z.uuid().parse(payload.sub);
+    sessionId = z.uuid().parse(payload.sid);
+  } catch { throw new ApiError(401,'UNAUTHORIZED','Invalid or expired session.'); }
+  const result = await db.query('SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.status=$3',[sessionId,userId,'ACTIVE']);
+  if (!result.rowCount) throw new ApiError(401,'UNAUTHORIZED','Invalid or expired session.');
+  return userId;
+}
+export function hash(x: unknown) { return createHash('sha256').update(JSON.stringify(x)).digest('hex'); }
+export async function issueUploadUrl(userId: string, uploadId: string) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query('SELECT *, clock_timestamp() AS signing_time FROM uploads WHERE id=$1 AND user_id=$2 FOR UPDATE', [uploadId, userId]);
+    const upload = result.rows[0];
+    if (!upload) throw new ApiError(404,'NOT_FOUND','Upload not found.');
+    if (upload.state !== 'PENDING' || upload.expires_at <= upload.signing_time) throw new ApiError(410,'UPLOAD_EXPIRED','Upload is unavailable.');
+    const entitlement = await client.query("SELECT 1 FROM entitlements WHERE user_id=$1 AND status='ACTIVE' AND valid_until>clock_timestamp()", [userId]);
+    if (!entitlement.rowCount) throw new ApiError(403,'SUBSCRIPTION_REQUIRED','Active subscription required.');
+
+    const signingDate = new Date(Math.floor(upload.signing_time.getTime() / 1000) * 1000);
+    const expiresIn = Math.min(900, Math.floor((upload.expires_at.getTime() - signingDate.getTime()) / 1000));
+    if (expiresIn < 1) throw new ApiError(410,'UPLOAD_EXPIRED','Upload is unavailable.');
+    const urlExpiresAt = new Date(signingDate.getTime() + expiresIn * 1000);
+    const headers = { 'Content-Type': upload.content_type, 'Content-Length': String(upload.expected_bytes), 'If-None-Match': '*' };
+    const url = await getSignedUrl(r2, new PutObjectCommand({ Bucket: bucket, Key: upload.object_key, ContentType: headers['Content-Type'], ContentLength: Number(upload.expected_bytes), IfNoneMatch: '*' }), {
+      signingDate, expiresIn, signableHeaders: new Set(['content-type','content-length','if-none-match']),
+    });
+    await client.query('UPDATE uploads SET last_url_expires_at=GREATEST(last_url_expires_at,$2) WHERE id=$1', [uploadId, urlExpiresAt]);
+    await client.query('COMMIT');
+    return { ...uploadView(upload), method: 'PUT', url, headers, urlExpiresAt };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally { client.release(); }
+}
+export async function head(key:string) { return r2.send(new HeadObjectCommand({Bucket:bucket,Key:key})); }
+export async function remove(key:string) { return r2.send(new DeleteObjectCommand({Bucket:bucket,Key:key})); }
+export async function signedGet(key:string) { return getSignedUrl(r2,new GetObjectCommand({Bucket:bucket,Key:key}),{expiresIn:300}); }
+export function uploadView(row: any) { return { uploadId:row.id,state:row.state,expiresAt:row.expires_at,expectedBytes:String(row.expected_bytes),nodeId:row.node_id }; }

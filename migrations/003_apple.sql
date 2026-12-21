@@ -1,0 +1,12 @@
+BEGIN;
+ALTER TABLE users ADD apple_sub text UNIQUE, ADD app_account_token uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE, ADD apple_refresh_encrypted text;
+ALTER TABLE entitlements ADD plan_id text, ADD updated_at timestamptz DEFAULT now(), ADD recovery_until timestamptz;
+CREATE TABLE auth_challenges(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), nonce_hash text NOT NULL, expires_at timestamptz NOT NULL, consumed_at timestamptz);
+CREATE TABLE refresh_tokens(token_hash text PRIMARY KEY, session_id uuid REFERENCES sessions NOT NULL, rotated_at timestamptz, expires_at timestamptz NOT NULL);
+CREATE INDEX refresh_session ON refresh_tokens(session_id);
+CREATE TABLE store_original_owners(environment text, original_transaction_id text, user_id uuid NOT NULL REFERENCES users, checked_at timestamptz, PRIMARY KEY(environment,original_transaction_id));
+CREATE TABLE store_transactions(environment text, transaction_id text, original_transaction_id text NOT NULL, owner_user_id uuid NOT NULL REFERENCES users, product_id text NOT NULL, expires_at timestamptz NOT NULL, revocation_at timestamptz, signed_at timestamptz NOT NULL, verified_at timestamptz DEFAULT now(), active boolean NOT NULL, PRIMARY KEY(environment,transaction_id), FOREIGN KEY(environment,original_transaction_id) REFERENCES store_original_owners);
+CREATE INDEX store_user ON store_transactions(owner_user_id,environment);
+CREATE TABLE subscription_events(environment text, notification_uuid uuid, event_type text NOT NULL, processed_at timestamptz DEFAULT now(), PRIMARY KEY(environment,notification_uuid));
+CREATE TABLE api_limits(bucket text PRIMARY KEY, hits int NOT NULL, reset_at timestamptz NOT NULL);
+COMMIT;

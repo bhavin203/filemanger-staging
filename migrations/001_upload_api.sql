@@ -1,0 +1,8 @@
+CREATE TABLE users (id uuid PRIMARY KEY, status text NOT NULL DEFAULT 'ACTIVE');
+CREATE TABLE sessions (id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id), revoked_at timestamptz, expires_at timestamptz NOT NULL);
+CREATE TABLE entitlements (user_id uuid PRIMARY KEY REFERENCES users(id), status text NOT NULL, quota_bytes bigint NOT NULL CHECK (quota_bytes >= 0), valid_until timestamptz NOT NULL);
+CREATE TABLE storage_accounts (user_id uuid PRIMARY KEY REFERENCES users(id), used_bytes bigint NOT NULL DEFAULT 0 CHECK (used_bytes >= 0), reserved_bytes bigint NOT NULL DEFAULT 0 CHECK (reserved_bytes >= 0));
+CREATE TABLE nodes (id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id), parent_id uuid REFERENCES nodes(id), kind text NOT NULL CHECK (kind IN ('FILE','FOLDER')), name text NOT NULL, revision bigint NOT NULL DEFAULT 1, state text NOT NULL DEFAULT 'ACTIVE', object_key text, size_bytes bigint, content_type text, created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX nodes_owner_parent ON nodes(user_id,parent_id,state);
+CREATE TABLE uploads (id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id), parent_id uuid REFERENCES nodes(id), name text NOT NULL, object_key text NOT NULL UNIQUE, expected_bytes bigint NOT NULL CHECK (expected_bytes > 0), content_type text NOT NULL, state text NOT NULL CHECK (state IN ('PENDING','FINALIZING','COMPLETED','CLEANUP_PENDING','ABORTED')), expires_at timestamptz NOT NULL, last_url_expires_at timestamptz NOT NULL, idempotency_key text NOT NULL, request_hash text NOT NULL, node_id uuid REFERENCES nodes(id), created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(user_id,idempotency_key));
+CREATE INDEX uploads_cleanup ON uploads(state,expires_at);
