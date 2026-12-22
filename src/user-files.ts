@@ -51,7 +51,7 @@ export async function listFiles(req: Request) {
           SELECT json_agg(page ORDER BY page.id)
           FROM (
             SELECT id, name, parent_id AS "parentId", size_bytes::text AS "sizeBytes",
-              content_type AS "contentType", created_at AS "createdAt"
+              content_type AS "contentType", floor(extract(epoch FROM created_at)) AS "createdAt"
             FROM nodes
             WHERE user_id=$1 AND kind='FILE' AND state='ACTIVE'
               AND ($4::uuid IS NULL OR parent_id=$4)
@@ -85,7 +85,7 @@ export async function downloadFile(req: Request) {
     if (!rows.length) throw fileNotFound();
     if (rows.length > 1) throw new ApiError(409, 'AMBIGUOUS_FILE_NAME', 'Multiple files have that name. Use fileId from the file list.');
     const file = rows[0];
-    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    const expiresAt = new Date(Date.now() + 300_000);
     return json({ fileId: file.id, fileName: file.name, method: 'GET', url: await signedGet(file.object_key), expiresAt });
   } catch (error) { return failure(error); }
 }

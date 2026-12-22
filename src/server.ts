@@ -31,9 +31,19 @@ export function failure(error: unknown, stage?: string): Response {
   });
 }
 
+function responseValue(value: unknown): unknown {
+  if (value === null) return '';
+  if (value instanceof Date) return Math.floor(value.getTime() / 1000);
+  if (Array.isArray(value)) return value.map(responseValue);
+  if (typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, responseValue(item)]));
+  }
+  return value;
+}
+
 export function json(data: unknown, status = 200): Response {
   const items = Array.isArray(data) ? data : data == null ? [] : [data];
-  return Response.json({ isError: false, data: items, message: 'Success.' }, {
+  return Response.json({ isError: false, data: responseValue(items), message: 'Success.' }, {
     status,
     headers: { 'Cache-Control': 'no-store' },
   });

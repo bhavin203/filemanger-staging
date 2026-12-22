@@ -279,7 +279,7 @@ Apple references:
 
 ## 8. REST API contracts
 
-Base URL: `https://api.example.com/v1`. JSON except direct R2 binary transfer. All endpoints authenticate with backend bearer token unless explicitly marked. Validate all input and enforce ownership; use integer decimal strings for bytes; ISO-8601 UTC timestamps; bounded page sizes (default 50, max 100). Use cursor-based rather than offset pagination.
+Base URL: `https://api.example.com/v1`. JSON except direct R2 binary transfer. All endpoints authenticate with backend bearer token unless explicitly marked. Validate all input and enforce ownership; use integer decimal strings for bytes; integer Unix timestamps in seconds and empty strings for null response fields; bounded page sizes (default 50, max 100). Use cursor-based rather than offset pagination.
 
 ### Routing
 
@@ -385,8 +385,8 @@ Response for single PUT:
     "If-None-Match": "*",
     "Content-Length": "123456"
   },
-  "urlExpiresAt": "2026-12-18T12:15:00Z",
-  "sessionExpiresAt": "2026-12-19T12:00:00Z"
+  "urlExpiresAt": 1797596100,
+  "sessionExpiresAt": 1797681600
 }
 ```
 
@@ -423,7 +423,7 @@ Multipart complete:
   "method": "GET",
   "name": "Invoice.pdf",
   "sizeBytes": "123456",
-  "expiresAt": "2026-12-18T12:05:00Z"
+  "expiresAt": 1797595500
 }
 ```
 
@@ -542,7 +542,7 @@ Example response:
 ```json
 {
   "changes": [
-    { "seq": "102", "nodeId": "file-uuid", "operation": "UPSERT", "revision": "8", "node": { "name": "Invoice.pdf", "parentId": null } },
+    { "seq": "102", "nodeId": "file-uuid", "operation": "UPSERT", "revision": "8", "node": { "name": "Invoice.pdf", "parentId": "" } },
     { "seq": "103", "nodeId": "old-file-uuid", "operation": "TRASH", "revision": "3" }
   ],
   "nextCursor": "<opaque-cursor>",

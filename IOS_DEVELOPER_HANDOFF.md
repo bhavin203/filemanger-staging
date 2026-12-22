@@ -31,6 +31,10 @@ Local login, refresh, file listing and logout passed. The latest staging deploym
 
 Send JSON with `Content-Type: application/json`. Login and refresh omit the Authorization header. Protected backend calls use `Authorization: Bearer <accessToken>`. Keep the backend JWT off requests to signed R2 URLs.
 
+### Response values
+
+Missing response values use the empty string `""`, including email, root parentId, pending nodeId and the last page cursor. Dates such as `createdAt`, `updatedAt`, `refreshExpiresAt`, `expiresAt` and `urlExpiresAt` are integer Unix seconds. For example, `1797933937` represents 22 December 2026 at 10:05:37 UTC. For nullable dates, handle `""` before decoding an Int64. Request bodies still accept JSON null for a root parentId.
+
 ### Login
 
 `POST /auth/login`
@@ -59,7 +63,7 @@ struct Session: Decodable {
     let accessToken: String
     let expiresIn: Int
     let refreshToken: String
-    let refreshExpiresAt: String
+    let refreshExpiresAt: Int64
 }
 ```
 
@@ -67,7 +71,7 @@ Decode both login and refresh as `APIResponse<Session>`. Login also includes a `
 
 ### Refresh and logout
 
-- The JWT lasts **24 hours** (`expiresIn = 86400`). The refresh deadline is **30 days from login**. Read the ISO timestamp in `refreshExpiresAt`.
+- The JWT lasts **24 hours** (`expiresIn = 86400`). The refresh deadline is **30 days from login**. Convert `refreshExpiresAt` with `Date(timeIntervalSince1970: TimeInterval(session.refreshExpiresAt))`.
 - On expiry or a protected request's first 401, send `POST /auth/refresh` with `{"refreshToken":"<current refresh token>"}`. Run one refresh at a time. Have concurrent requests await the same result.
 - Each refresh token works once. Save both replacement tokens before retrying the original request once. Preserve the original upload idempotency key. A refresh 401 requires a new login.
 - For sign-out, send `POST /auth/logout` with the current bearer JWT and clear the saved session.
@@ -82,7 +86,7 @@ Decode both login and refresh as `APIResponse<Session>`. Login also includes a `
 | Browse files | `GET /files?limit=50` lists all active files across folders. Add `&parentId=<uuid>` for one folder. Read `files`, `totalFiles` and `nextCursor`. |
 | Download | `POST /files/download-url` with `{"fileId":"<file UUID>"}` or `{"fileName":"photo.jpg"}`. Use `URLSession` to GET the returned `url` before `expiresAt`. Request a fresh link after expiry. |
 
-For both lists, send `cursor=<nextCursor>` with the same filters until the cursor is null. File IDs come from `files[].id` or the completed upload's `nodeId`. Prefer IDs when filenames repeat.
+For both lists, send `cursor=<nextCursor>` with the same filters until `nextCursor` is `""`. File IDs come from `files[].id` or the completed upload's `nodeId`. Prefer IDs when filenames repeat.
 
 The backend derives the R2 folder from the session, for example `user_ios-test-8472/<uuid>_photo.jpg`. The app uses `parentId` for its folder hierarchy. Read the returned IDs and signed URLs instead of building bucket paths. Existing files at older paths remain accessible.
 
