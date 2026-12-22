@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { account, body, storageFolder } from './account';
+import { account, body } from './account';
 import { ApiError, db, failure, json, owner, signedGet } from './server';
 
 const fileNotFound = () => new ApiError(404, 'NOT_FOUND', 'File not found.');
@@ -24,11 +24,7 @@ async function currentUser(req: Request) {
 export async function getUserDetails(req: Request) {
   try {
     const user = await currentUser(req);
-    const { rows: [files] } = await db.query(
-      "SELECT count(*)::text AS total FROM nodes WHERE user_id=$1 AND kind='FILE' AND state='ACTIVE'", [user.id],
-    );
-    const [storage, folder] = await Promise.all([account(user.id), storageFolder(user.id)]);
-    return json({ ...user, ...storage, storageFolder: folder, totalFiles: files.total });
+    return json({ ...user, ...await account(user.id) });
   } catch (error) { return failure(error); }
 }
 

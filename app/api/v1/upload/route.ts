@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { S3ServiceException } from '@aws-sdk/client-s3';
 import { ApiError, db, failure, hash, input, owner, putFile, requireStorage } from '../../../../src/server';
 import { completeUpload, reserveUpload } from '../../../../src/uploads';
 
@@ -6,6 +7,30 @@ export const runtime = 'nodejs';
 
 // formData buffers the request. Bound memory even for clients using chunked transfer.
 const maxBody = 64 * 1024 * 1024;
+
+function uploadError(error: unknown) {
+  const denied = error instanceof S3ServiceException && error.name === 'AccessDenied';
+  const code = denied ? 'R2_ACCESS_DENIED' : 'UPLOAD_FAILED';
+  if (process.env.NODE_ENV === 'development' && error instanceof S3ServiceException) {
+    const { httpStatusCode, requestId } = error.$metadata;
+    const ray = error.$response?.headers?.['cf-ray'];
+    // Only expose the service message and correlation IDs, never the raw SDK response.
+    let message = error.message.split('\n')[0].replace(/https?:\/\/\S+/gi, '[URL]');
+    for (const secret of [process.env.R2_ACCESS_KEY_ID, process.env.R2_SECRET_ACCESS_KEY]) {
+      if (secret) message = message.replaceAll(secret, '[redacted]');
+    }
+    const details = [
+      `R2 PutObject HTTP ${httpStatusCode} ${error.name}: ${message.slice(0, 500)}`,
+      requestId && `Request ID: ${requestId}`,
+      ray && `CF-Ray: ${ray}`,
+    ].filter(Boolean).join(' | ');
+    console.error(details);
+    return new ApiError(502, code, details);
+  }
+  return new ApiError(502, code, denied
+    ? 'R2 denied the upload. Check Object Read & Write permissions for the configured bucket.'
+    : 'Could not store the file in R2.');
+}
 
 async function readForm(req: Request) {
   const contentType = req.headers.get('content-type') ?? '';
@@ -73,10 +98,7 @@ export async function POST(req: Request) {
           if (!req.headers.has('idempotency-key')) {
             await db.query("UPDATE uploads SET state='CLEANUP_PENDING' WHERE id=$1 AND state='PENDING'", [upload.id]);
           }
-          if (status === 403 && error instanceof Error && error.name === 'AccessDenied') {
-            throw new ApiError(502, 'R2_ACCESS_DENIED', 'R2 denied the upload. Check Object Read & Write permissions for the configured bucket.');
-          }
-          throw new ApiError(502, 'UPLOAD_FAILED', 'Could not store the file in R2.');
+          throw uploadError(error);
         }
       }
     }

@@ -1,6 +1,6 @@
 import { Pool } from 'pg';
 import { jwtVerify, importSPKI } from 'jose';
-import { S3Client, PutObjectCommand, HeadObjectCommand, DeleteObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, HeadObjectCommand, DeleteObjectCommand, GetObjectCommand, paginateListObjectsV2 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -90,6 +90,32 @@ export function requireStorage() {
       !R2_SECRET_ACCESS_KEY || R2_SECRET_ACCESS_KEY === 'replace-me') {
     throw new ApiError(503, 'R2_NOT_CONFIGURED', 'Configure the R2 endpoint, bucket and access keys on the server.');
   }
+}
+
+export async function folderUsage(folder: string, reservations: Map<string, bigint>) {
+  requireStorage();
+  const prefix = folder + '/';
+  let bytes = 0n;
+  let files = 0n;
+  let reserved = 0n;
+  for (const size of reservations.values()) reserved += size;
+  try {
+    const pages = paginateListObjectsV2({ client: r2 }, { Bucket: bucket, Prefix: prefix });
+    for await (const page of pages) {
+      for (const object of page.Contents ?? []) {
+        const key = object.Key;
+        if (!key?.startsWith(prefix) || (key.endsWith('/') && object.Size === 0)) continue;
+        if (object.Size === undefined) throw new Error('Missing object size');
+        bytes += BigInt(object.Size);
+        files++;
+        // Direct uploads can reach R2 before the client finalizes them.
+        reserved -= reservations.get(key) ?? 0n;
+      }
+    }
+  } catch {
+    throw new ApiError(502, 'R2_LIST_FAILED', 'Could not read storage usage from R2.');
+  }
+  return { bytes, files, reserved };
 }
 
 export async function putFile(key: string, bytes: Buffer, contentType: string) {

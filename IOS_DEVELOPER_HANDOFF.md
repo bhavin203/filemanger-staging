@@ -80,7 +80,7 @@ Decode both login and refresh as `APIResponse<Session>`. Login also includes a `
 
 | Operation | Request and response |
 |---|---|
-| Storage | `GET /users/details` returns `quotaBytes`, `usedBytes`, `reservedBytes`, `availableBytes`, `totalFiles` and `storageFolder`. Decode counts as decimal strings. Available space already excludes reservations. |
+| Storage | `GET /users/details` returns `quotaBytes`, `usedBytes`, `reservedBytes`, `availableBytes`, `totalFiles` and `storageFolder`. Decode byte counts and totalFiles as decimal strings. usedMB is a number in decimal megabytes. Available space excludes active reservations for objects still missing from R2. |
 | Create folder | `POST /folders` with `{"name":"Documents","parentId":null}`. Save `data[0].id`. For a subfolder, pass its parent's UUID. |
 | Browse folders | `GET /folders` lists root folders. Add `?parentId=<uuid>` for children. Read `folders` and `nextCursor`. |
 | Browse files | `GET /files?limit=50` lists all active files across folders. Add `&parentId=<uuid>` for one folder. Read `files`, `totalFiles` and `nextCursor`. |
@@ -88,7 +88,7 @@ Decode both login and refresh as `APIResponse<Session>`. Login also includes a `
 
 For both lists, send `cursor=<nextCursor>` with the same filters until `nextCursor` is `""`. File IDs come from `files[].id` or the completed upload's `nodeId`. Prefer IDs when filenames repeat.
 
-The backend derives the R2 folder from the session, for example `user_ios-test-8472/<uuid>_photo.jpg`. The app uses `parentId` for its folder hierarchy. Read the returned IDs and signed URLs instead of building bucket paths. Existing files at older paths remain accessible.
+The backend derives the R2 folder from the session, for example `user_ios-test-8472/<uuid>_photo.jpg`. The app uses `parentId` for its folder hierarchy. Read the returned IDs and signed URLs instead of building bucket paths. Storage totals scan the current R2 prefix including nested and manually added objects. File listings and downloads use database records, including older paths.
 
 ## Upload one file
 

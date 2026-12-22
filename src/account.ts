@@ -1,4 +1,4 @@
-import { ApiError, db } from './server';
+import { ApiError, db, folderUsage } from './server';
 import type { PoolClient } from 'pg';
 
 // Both provider columns are unique individually. Keep the first account's folder
@@ -31,15 +31,23 @@ export async function atomic<T>(work:(c:PoolClient)=>Promise<T>) {
 }
 
 export async function account(user:string) {
-  const { rows: [storage] } = await db.query(
-    'SELECT quota_bytes, used_bytes, reserved_bytes FROM storage_accounts WHERE user_id=$1', [user],
-  );
+  const [folder, { rows: [storage] }, { rows: pending }] = await Promise.all([
+    storageFolder(user),
+    db.query('SELECT quota_bytes FROM storage_accounts WHERE user_id=$1', [user]),
+    db.query(`SELECT object_key, expected_bytes FROM uploads
+      WHERE user_id=$1 AND state IN ('PENDING','FINALIZING') AND expires_at>now()`, [user]),
+  ]);
   if (!storage) throw new ApiError(503, 'STORAGE_UNAVAILABLE', 'Storage account unavailable.');
-  const remaining = BigInt(storage.quota_bytes) - BigInt(storage.used_bytes) - BigInt(storage.reserved_bytes);
+  const reservations = new Map(pending.map(row => [row.object_key, BigInt(row.expected_bytes)]));
+  const { bytes, files, reserved } = await folderUsage(folder, reservations);
+  const remaining = BigInt(storage.quota_bytes) - bytes - reserved;
   return {
+    storageFolder: folder,
+    totalFiles: String(files),
     quotaBytes: storage.quota_bytes,
-    usedBytes: storage.used_bytes,
-    reservedBytes: storage.reserved_bytes,
+    usedBytes: String(bytes),
+    usedMB: Number(bytes) / 1_000_000,
+    reservedBytes: String(reserved),
     availableBytes: String(remaining > 0n ? remaining : 0n),
     uploadAllowed: remaining > 0n,
   };
