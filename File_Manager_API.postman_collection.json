@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "File Manager Cloud - Firebase Login and Files",
-    "description": "Apply migration 006 after migration 005. Set firebase_id_token to a real Firebase ID token and authid to its UID in a private Postman environment. Login and refresh save the 24-hour backend access token to test_token. File routes use test_token.",
+    "name": "File Manager Cloud - Login and Files",
+    "description": "Login or Refresh saves both tokens in the active private environment. Protected requests inherit access_token.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -9,7 +9,7 @@
     "bearer": [
       {
         "key": "token",
-        "value": "{{test_token}}",
+        "value": "{{access_token}}",
         "type": "string"
       }
     ]
@@ -33,23 +33,28 @@
     },
     {
       "key": "provider",
-      "value": "apple"
+      "value": "google"
     },
     {
       "key": "authid",
-      "value": ""
+      "value": "test-user-001"
     },
     {
       "key": "user_type",
-      "value": "Pro"
+      "value": "user"
+    },
+    {
+      "key": "email",
+      "value": "",
+      "description": "Optional email"
     }
   ],
   "item": [
     {
-      "name": "Login and refresh",
+      "name": "Authentication",
       "item": [
         {
-          "name": "1. Login (Apple or Google)",
+          "name": "1. Login",
           "event": [
             {
               "listen": "test",
@@ -58,7 +63,8 @@
                 "exec": [
                   "if (pm.response.code === 200) {",
                   "  const session = pm.response.json().data[0];",
-                  "  pm.environment.set(\"test_token\", session.accessToken);",
+                  "  pm.environment.set(\"access_token\", session.accessToken);",
+                  "  pm.environment.set('refresh_token', session.refreshToken);",
                   "}"
                 ]
               }
@@ -68,14 +74,7 @@
             "method": "POST",
             "url": "{{base_url}}/auth/login",
             "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{firebase_id_token}}",
-                  "type": "string"
-                }
-              ]
+              "type": "noauth"
             },
             "header": [
               {
@@ -85,17 +84,18 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"provider\": \"{{provider}}\",\n  \"authid\": \"{{authid}}\",\n  \"user_type\": \"{{user_type}}\"\n}",
+              "raw": "{\n  \"provider\": \"{{provider}}\",\n  \"authid\": \"{{authid}}\",\n  \"user_type\": \"{{user_type}}\",\n  \"email\": \"{{email}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
-            }
+            },
+            "description": "Send provider and authid with optional email and user_type. Anyone with these identifiers can sign in."
           }
         },
         {
-          "name": "2. Refresh backend JWT",
+          "name": "2. Refresh token",
           "event": [
             {
               "listen": "test",
@@ -104,7 +104,8 @@
                 "exec": [
                   "if (pm.response.code === 200) {",
                   "  const session = pm.response.json().data[0];",
-                  "  pm.environment.set(\"test_token\", session.accessToken);",
+                  "  pm.environment.set(\"access_token\", session.accessToken);",
+                  "  pm.environment.set('refresh_token', session.refreshToken);",
                   "}"
                 ]
               }
@@ -114,14 +115,7 @@
             "method": "POST",
             "url": "{{base_url}}/auth/refresh",
             "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{firebase_id_token}}",
-                  "type": "string"
-                }
-              ]
+              "type": "noauth"
             },
             "header": [
               {
@@ -131,13 +125,72 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"authid\": \"{{authid}}\"\n}",
+              "raw": "{\n  \"refreshToken\": \"{{refresh_token}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
+            },
+            "description": "Use once per renewal. Saves the replacement pair automatically."
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/auth/logout"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.unset('access_token');",
+                  "  pm.environment.unset('refresh_token');",
+                  "}"
+                ]
+              }
             }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Upload file",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/upload",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "file",
+              "type": "file",
+              "src": []
+            },
+            {
+              "key": "parentId",
+              "type": "text",
+              "value": "{{folder_id}}",
+              "disabled": true
+            }
+          ]
+        },
+        "description": "Choose one file. Enable parentId to upload to a folder. A successful response includes the completed nodeId."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "  pm.environment.set('file_id', pm.response.json().data[0].nodeId);",
+              "}"
+            ]
           }
         }
       ]
@@ -149,7 +202,8 @@
           "name": "Get my user details",
           "request": {
             "method": "GET",
-            "url": "{{base_url}}/users/details"
+            "url": "{{base_url}}/users/details",
+            "description": "Returns storageFolder, usedBytes, reservedBytes, availableBytes, quotaBytes and totalFiles for the JWT account."
           }
         },
         {
@@ -174,6 +228,126 @@
               "mode": "raw",
               "raw": "{\n  \"fileName\": \"{{file_name}}\"\n}"
             }
+          }
+        },
+        {
+          "name": "Get download URL by file ID",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/files/download-url",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fileId\": \"{{file_id}}\"\n}"
+            },
+            "description": "Upload file saves file_id. To download another file, set file_id to its id from List my files."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Folders",
+      "item": [
+        {
+          "name": "Create folder",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/folders",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Documents\",\n  \"parentId\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.environment.set('folder_id', pm.response.json().data[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List folders",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/folders"
+          }
+        },
+        {
+          "name": "Init upload in folder",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns a pending upload and signed URL\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "    const upload = pm.response.json().data[0];",
+                  "    pm.expect(upload.state).to.equal('PENDING');",
+                  "    pm.expect(upload.uploadId).to.be.a('string');",
+                  "    pm.expect(upload.url).to.be.a('string');",
+                  "    pm.expect(upload.headers['Content-Length']).to.be.a('string');",
+                  "    pm.environment.set('upload_id', upload.uploadId);",
+                  "    pm.environment.set('upload_url', upload.url);",
+                  "    pm.environment.set('upload_content_type', upload.headers['Content-Type']);",
+                  "    pm.environment.set('upload_content_length', upload.headers['Content-Length']);",
+                  "    pm.environment.set('upload_if_none_match', upload.headers['If-None-Match']);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": "{{base_url}}/uploads/init",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{file_name}}\",\n  \"parentId\": \"{{folder_id}}\",\n  \"sizeBytes\": \"{{file_size_bytes}}\",\n  \"contentType\": \"{{file_content_type}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Creates a pending upload. For an intentional retry of the same request, replace the dynamic Idempotency-Key with a fixed UUID and send the same request twice."
+          }
+        },
+        {
+          "name": "List files in folder",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/files?parentId={{folder_id}}"
           }
         }
       ]

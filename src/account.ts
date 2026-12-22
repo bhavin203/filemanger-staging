@@ -1,6 +1,24 @@
 import { ApiError, db } from './server';
 import type { PoolClient } from 'pg';
 
+// Both provider columns are unique individually. Keep the first account's folder
+// when the other provider later issues the same subject to a different user.
+export async function storageFolder(userId: string, client: Pick<PoolClient, 'query'> = db) {
+  const { rows: [user] } = await client.query(`
+    SELECT COALESCE(u.apple_sub,u.google_sub) AS authid,
+      EXISTS (
+        SELECT 1 FROM users other
+        WHERE (other.apple_sub=u.google_sub OR other.google_sub=u.apple_sub)
+          AND (COALESCE(other.created_at,'-infinity'),other.id)
+            < (COALESCE(u.created_at,'-infinity'),u.id)
+      ) AS duplicate
+    FROM users u WHERE u.id=$1`, [userId]);
+  if (!user) throw new ApiError(404, 'NOT_FOUND', 'User not found.');
+  if (!user.authid) return `user_~${userId}`;
+  const suffix = user.duplicate ? `~${userId}` : '';
+  return `user_${encodeURIComponent(user.authid)}${suffix}`;
+}
+
 export async function atomic<T>(work:(c:PoolClient)=>Promise<T>) {
   const c=await db.connect();
   try {

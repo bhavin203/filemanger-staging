@@ -1,2 +1,2 @@
-export { firebaseLogin as POST } from '../../../../../src/firebase-login';
+export { login as POST } from '../../../../../src/login';
 export const runtime = 'nodejs';

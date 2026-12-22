@@ -2,19 +2,23 @@
 
 ## 1. Prepare the database and collection
 
-- For a new Neon database, apply migrations 001–006 in order. For an existing staging database, apply only its missing migrations. Migration 006 copies assigned quota to `storage_accounts` and removes the old subscription and login tables. Back up any subscription records you need before running it.
+- For a new Neon database, apply migrations 001–007 in order. For an existing staging database, apply only its missing migrations. Migration 006 copies assigned quota to `storage_accounts` and removes the old subscription and login tables. Back up any subscription records you need before running it.
 - Import [File_Manager_API.postman_collection.json](File_Manager_API.postman_collection.json). Select a private Postman environment. Set `base_url` to `http://localhost:3000/api/v1` for local development, or use the deployed HTTPS URL ending in `/api/v1` after deploying the matching code.
 
-## 2. Choose a login test
+## 2. Start with Login
 
-| Test | What to set in your Postman environment |
-|---|---|
-| Full login and refresh | Use the existing iOS Firebase sign-in, then supply its UID as `authid` and its current ID token as `firebase_id_token`. Set `provider` to `apple` or `google`. Send **Login (Apple or Google)**. Postman saves the 24-hour backend JWT as `test_token`. |
-| Storage only | From a separate local development configuration, run `npm.cmd run dev:seed`. Restart the server with `npm.cmd run dev` and paste the value after `TEST_TOKEN=` into `test_token`. This one-hour JWT belongs to a 25 GB seeded account. The command changes the local verification key. |
+1. Configure the backend with matching backend JWT signing keys.
+2. Set `provider` to `apple` or `google` and `authid` to a unique test ID in your private environment. Reuse that ID to access the same test account. Email is optional.
+3. Send **Login**. Expect HTTP 200 with the saved user and a 24-hour `data[0].accessToken`. The collection automatically saves it as `access_token`.
+4. Send the file and user requests. They inherit the backend JWT from the collection. Use **Refresh token** immediately or after expiry. Postman sends the saved refresh_token without a bearer header and replaces both tokens. Repeat **Get my user details** to verify access. After logout or 30 days from login, sign in again.
 
-The Firebase login and refresh requests use a Firebase ID token in the Authorization header. All file and user requests use the backend JWT. A test JWT from the seed only exercises the file and storage APIs.
+For folder uploads, send **Create folder**, **List folders**, then **Init upload in folder** in place of **Init upload** below. After completion, send **List files in folder**.
 
-## 3. Smoke test upload and download
+## 3. Upload in one request
+
+Select **Upload file** and open **Body → form-data**. Send `POST /upload` with the backend bearer JWT and multipart form-data. Choose one non-empty file under `file`. Optionally set `parentId` to a folder UUID. The API derives the name, MIME type and size. A successful response contains `data[0].state` equal to `COMPLETED` and a `nodeId` for downloads. Reuse the same optional `Idempotency-Key` for retries. The request body limit including form fields is 64 MiB locally and 4.5 MB on Vercel. Use the direct upload flow below for larger files. Check **Get my user details** for storageFolder, usedBytes and totalFiles. Verify with **List my files**. **Get download URL by file ID** uses the file_id saved by **Upload file**. Open the returned URL within five minutes.
+
+## 4. Direct upload and download
 
 Create a file that matches the collection defaults in PowerShell.
 
@@ -36,4 +40,4 @@ Send these requests in order.
 | **Get download URL by filename** | Open `data[0].url` within five minutes to download the file. If the filename exists more than once, send its `fileId` from the list instead. |
 | **Get my user details** | `usedBytes` increased by 17 and the reservation for this upload was released. |
 
-If a PUT URL expires, send **Renew upload URL** before retrying it. If you chose the full Firebase test, send **Refresh backend JWT** with a current Firebase ID token to test renewal. Postman replaces `test_token` in your selected environment.
+If a PUT URL expires, send **Renew upload URL** before retrying it.

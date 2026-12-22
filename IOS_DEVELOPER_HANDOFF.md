@@ -1,71 +1,125 @@
-﻿# File Manager Cloud — iOS handoff
+# File Manager Cloud API for iOS
 
-The iOS app uses its existing Firebase Apple or Google sign-in. The cloud backend uses that verified Firebase account to store the profile, issue a 24-hour backend JWT, and access the user's files. The Firebase flow grants a configured cloud quota independently of purchases.
+Use this guide with [the Postman collection](File_Manager_API.postman_collection.json) to test sign-in, token renewal, storage, folders, uploads and downloads. All backend paths below are relative to `base_url`, which includes `/api/v1`.
 
-## 1. Backend configuration
+**Integration status • 22 December 2026**
 
-1. Apply migrations 001–006 in order to a new Neon database. For an existing database, apply only the missing migrations. Migration 006 moves assigned quota to storage accounts and drops retired subscription and login tables. Back up historical records you need before applying it to an existing database.
-2. Set `FIREBASE_PROJECT_ID` to the existing Firebase project ID used by the iOS app. No Firebase Admin key or new Firebase project is required.
-3. Keep `AUTH_JWT_ISSUER`, `AUTH_JWT_AUDIENCE`, and a matching `AUTH_SIGNING_PRIVATE_KEY` and `AUTH_JWT_PUBLIC_KEY` configured. Use a persistent RSA key pair for the backend. Running `dev:seed` replaces the local public key, so use a separate test environment for seeded JWTs.
-4. Configure Neon and R2 as before. Optionally set `FIREBASE_CLOUD_QUOTA_BYTES` for new accounts. The default is 5,000,000,000 bytes. The quota is saved when the account is created. Changing the setting applies to new accounts.
-5. Deploy the update. Use a reachable HTTPS base URL ending in `/api/v1` on an iPhone.
+Local login, refresh, file listing and logout passed. The latest staging deployment is unconfirmed. The last live R2 test could list objects but returned **403 AccessDenied** on writes. The backend owner needs to confirm write access before a real upload can complete. Local upload and download checks used simulated R2 storage.
 
-## 2. Login with Apple or Google
+**Use test accounts and sample files only.** Login trusts the submitted provider and auth ID. Anyone who knows that pair can obtain a session. Treat `user_type` as client-supplied profile data.
 
-Use the Firebase Auth SDK already in your app. After the user signs in with Apple or Google, read the Firebase user's UID and obtain their **Firebase ID token**. Send `POST /auth/login` with `Authorization: Bearer <Firebase ID token>` and this JSON body:
+## Start in Postman
+
+1. Import `File_Manager_API.postman_collection.json`. Create and select a private environment so the response scripts can save tokens and IDs.
+2. Set `base_url` to the backend you are testing. For Postman on the backend computer, use `http://localhost:3000/api/v1`. The collection defaults to `https://filemanger-staging.vercel.app/api/v1`. On a physical iPhone, use a reachable HTTPS deployment. The phone's localhost points to the phone.
+3. Set `provider` to `google` or `apple`, choose a unique test `authid`, set `user_type` to `user` and leave `email` blank if unavailable. Reuse the same provider and ID to reopen the same account.
+4. Send the requests below individually. Run logout last. If R2 writes are blocked, continue with the session and listing checks.
+
+| Postman request | Check |
+|---|---|
+| Authentication → 1. Login | HTTP 200. The script saves `access_token` and `refresh_token`. |
+| Get my user details | Record `usedBytes`, `availableBytes`, `storageFolder` and `totalFiles`. |
+| Create folder → List folders | HTTP 201 on creation. Find the saved `folder_id` in the list. |
+| Upload file | Under **Body → form-data**, choose a small file for `file`. Enable `parentId` to use the folder. Success saves `file_id`. |
+| List my files → List files in folder | Match the uploaded ID. The folder view applies when you enabled `parentId`. |
+| Get download URL by file ID | Open the returned URL within five minutes and compare the downloaded file with the original. |
+| Get my user details | Verify the file count and used bytes increased after completion. |
+| 2. Refresh token → List my files | Refresh immediately to test rotation. The script replaces both tokens. |
+| Logout | The session is revoked and Postman clears both tokens. Protected requests should return 401. |
+
+## Implement the iOS session
+
+Send JSON with `Content-Type: application/json`. Login and refresh omit the Authorization header. Protected backend calls use `Authorization: Bearer <accessToken>`. Keep the backend JWT off requests to signed R2 URLs.
+
+### Login
+
+`POST /auth/login`
 
 ```json
 {
-  "provider": "apple",
-  "email": "demo@gmail.com",
-  "authid": "<Firebase UID>",
-  "user_type": "Pro"
+  "provider": "google",
+  "authid": "ios-test-8472",
+  "user_type": "user"
 }
 ```
 
-Use `"provider": "google"` for Google. Email is optional. If you send it, it must match Firebase's verified email. Use `email` as the field name. `user_type` is accepted for client compatibility, but the server keeps the account's stored type and does not grant privileges based on this input.
+Only `provider` and `authid` are required. Use a stable ID of 1–255 letters, digits, underscores, dots or hyphens. A single dot or double dot is invalid. Email and user type are optional. The server finds or creates the account by provider and auth ID. An email already assigned elsewhere returns `409 EMAIL_ALREADY_LINKED`.
 
-The backend compares `authid` with the verified token's UID, then creates or updates the Neon user by that UID. A verified email already used by a different account returns `409 EMAIL_ALREADY_LINKED`. Existing cloud accounts require trusted account linking before they can be accessed with a new Firebase UID.
+Decode the backend response envelope. Success returns `isError: false` and a `data` array. Read the first element. Errors return `isError: true`, an empty array and a message. Check the HTTP status before indexing the array.
 
-Read `data[0].accessToken`, `expiresIn` (86,400 seconds), and `user` from the response. Store the backend access token in Keychain. The user object includes `authid`, `provider`, `email`, `user_type`, `createdAt`, and `updatedAt`.
+```swift
+struct APIResponse<T: Decodable>: Decodable {
+    let isError: Bool
+    let message: String
+    let data: [T]
+}
 
-## 3. Renew the 24-hour backend JWT
+struct Session: Decodable {
+    let userId: String
+    let accessToken: String
+    let expiresIn: Int
+    let refreshToken: String
+    let refreshExpiresAt: String
+}
+```
 
-1. Ask the Firebase SDK for a current Firebase ID token.
-2. Send `POST /auth/refresh` with `Authorization: Bearer <Firebase ID token>` and `{"authid":"<Firebase UID>"}`.
-3. Replace the stored backend JWT with `data[0].accessToken`. The refresh request can be used after the old backend JWT expires. If Firebase sign-in has expired, sign the user in again.
-4. Send the **backend JWT** as the bearer token to user details, upload, file listing, and download APIs.
+Decode both login and refresh as `APIResponse<Session>`. Login also includes a `user` profile. Save the token pair together in Keychain. Keep database credentials, signing keys and R2 keys on the backend.
 
-A Firebase browser or device sign-out is separate from an already issued backend session. To revoke that backend session before its 24-hour expiry, call `POST /auth/logout` with the backend JWT before clearing it.
+### Refresh and logout
 
-## 4. User details and remaining storage
+- The JWT lasts **24 hours** (`expiresIn = 86400`). The refresh deadline is **30 days from login**. Read the ISO timestamp in `refreshExpiresAt`.
+- On expiry or a protected request's first 401, send `POST /auth/refresh` with `{"refreshToken":"<current refresh token>"}`. Run one refresh at a time. Have concurrent requests await the same result.
+- Each refresh token works once. Save both replacement tokens before retrying the original request once. Preserve the original upload idempotency key. A refresh 401 requires a new login.
+- For sign-out, send `POST /auth/logout` with the current bearer JWT and clear the saved session.
 
-Send `GET /users/details` with the backend JWT. An optional `?authid=<Firebase UID>` checks that the requested UID matches the JWT account. Read the profile, `quotaBytes`, `usedBytes`, `reservedBytes`, `availableBytes`, and `totalFiles` from `data[0]`. Byte counts are decimal strings. Reserved bytes count against remaining storage.
+## Files and storage
 
-Successful backend responses contain `isError: false` and an array in `data`. Error responses contain `isError: true`, empty `data`, and a `message`. Use the HTTP status and the `X-Error-Code` header to handle errors.
+| Operation | Request and response |
+|---|---|
+| Storage | `GET /users/details` returns `quotaBytes`, `usedBytes`, `reservedBytes`, `availableBytes`, `totalFiles` and `storageFolder`. Decode counts as decimal strings. Available space already excludes reservations. |
+| Create folder | `POST /folders` with `{"name":"Documents","parentId":null}`. Save `data[0].id`. For a subfolder, pass its parent's UUID. |
+| Browse folders | `GET /folders` lists root folders. Add `?parentId=<uuid>` for children. Read `folders` and `nextCursor`. |
+| Browse files | `GET /files?limit=50` lists all active files across folders. Add `&parentId=<uuid>` for one folder. Read `files`, `totalFiles` and `nextCursor`. |
+| Download | `POST /files/download-url` with `{"fileId":"<file UUID>"}` or `{"fileName":"photo.jpg"}`. Use `URLSession` to GET the returned `url` before `expiresAt`. Request a fresh link after expiry. |
 
-## 5. Upload, list, and download
+For both lists, send `cursor=<nextCursor>` with the same filters until the cursor is null. File IDs come from `files[].id` or the completed upload's `nodeId`. Prefer IDs when filenames repeat.
 
-1. Call `POST /uploads/init` with the backend JWT, `Idempotency-Key: <UUID>`, and the file metadata:
+The backend derives the R2 folder from the session, for example `user_ios-test-8472/<uuid>_photo.jpg`. The app uses `parentId` for its folder hierarchy. Read the returned IDs and signed URLs instead of building bucket paths. Existing files at older paths remain accessible.
+
+## Upload one file
+
+Send **POST /upload** with the bearer JWT and `multipart/form-data`. Add one non-empty binary part named `file`, with its original filename and MIME type. Use `application/octet-stream` when unknown. Optionally add a text part named `parentId` containing a folder UUID. Omit this field for root uploads. Postman generates the multipart boundary automatically. In Swift, use the same boundary in the header and encoded body.
+
+Use a fresh UUID in `Idempotency-Key` for each logical upload and reuse it for retries. The server calculates size and stores the metadata. Expect HTTP 200 with `data[0].state` equal to `COMPLETED` and a `nodeId`. A pending reservation alone does not confirm storage.
+
+The complete multipart body must fit within 64 MiB locally and 4.5 MB on Vercel. For larger files, use the following direct upload flow.
+
+### Direct upload for larger files
+
+1. Send **1. Init upload** or **Init upload in folder** using `POST /uploads/init`. Supply a bearer JWT and a required `Idempotency-Key` UUID. Postman generates a new key per send by default. Set a fixed UUID for deliberate retries. Set `file_name`, `file_size_bytes` and `file_content_type` to match the selected file exactly. The example below uses the collection defaults.
 
    ```json
    {
-     "name": "sample.pdf",
+     "name": "filemanager-smoke.txt",
      "parentId": null,
-     "sizeBytes": "12345",
-     "contentType": "application/pdf"
+     "sizeBytes": "17",
+     "contentType": "text/plain"
    }
    ```
+2. Expect HTTP 201 and `PENDING`. Send **4. PUT file to R2** with the exact raw file bytes under **Body → binary**. Use the returned URL and signed headers, including `Content-Type`, `Content-Length` and `If-None-Match`. In iOS, use a file-backed URLSession upload task. Send no backend bearer token.
+3. After a successful PUT, send **5. Complete upload** using `POST /uploads/{uploadId}/complete` with the JWT. Check for `COMPLETED`. Copy `nodeId` into `file_id` for the download request.
+4. To resume, check `GET /uploads/{uploadId}`. Renew a pending PUT URL with `POST /uploads/{uploadId}/url` after its 15-minute validity window. Cancel a separate pending upload with `POST /uploads/{uploadId}/abort`. Cleanup can be asynchronous.
 
-2. Use the URL and headers in `data[0]` to PUT the exact bytes directly to R2. Send the signed headers and no backend JWT to R2. The URL lasts up to 15 minutes. Firebase uploads are stored under `users/firebase/<authid>/`.
-3. Call `POST /uploads/{uploadId}/complete` after R2 accepts the file. Wait for `data[0].state == "COMPLETED"`. Fetch user details again to see the updated quota counters. Use `GET /uploads/{uploadId}` to check progress or `POST /uploads/{uploadId}/url` to renew a pending URL. Use `POST /uploads/{uploadId}/abort` to cancel.
-4. Call `GET /files?limit=50` to list files. Read `data[0].files`, `totalFiles`, and `nextCursor`. Pass the cursor as `cursor` when loading the next page.
-5. Call `POST /files/download-url` with `{"fileName":"sample.pdf"}` or `{"fileId":"<ID from the list>"}`. GET the returned R2 URL within five minutes. Use the file ID if the name is ambiguous.
+## Troubleshooting
 
-## 6. Test in Postman
+Read the backend's `X-Error-Code` header and record `X-Request-ID` when reporting a failure. Omit tokens and signed URLs from logs.
 
-Import [File_Manager_API.postman_collection.json](File_Manager_API.postman_collection.json). Use a private Postman environment and set `base_url`, `provider`, `authid`, and `firebase_id_token`. The Login and Refresh requests use the Firebase token and save the returned backend JWT as `test_token`. The file requests use `test_token`.
-
-Run **Login → Get my user details → Init upload → PUT file to R2 → Complete upload → List my files → Get download URL by filename**. Then run **Refresh backend JWT** using a current Firebase ID token. A missing token, mismatched UID, or a token from a different Firebase project must fail.
-
-[Firebase ID token verification](https://firebase.google.com/docs/auth/admin/verify-id-tokens)
+| Response | Action |
+|---|---|
+| 400 INVALID_FILE | Re-select one local, non-empty file. Confirm the form key is `file` and its type is File. |
+| 401 UNAUTHORIZED | Refresh once and retry. Sign in again if refresh fails with 401. |
+| 403 QUOTA_EXCEEDED | Check `availableBytes` and pending reservations. |
+| 409 AMBIGUOUS_FILE_NAME | Request the download by file ID. |
+| 413 | Switch to the direct upload flow. |
+| 502 R2_ACCESS_DENIED or direct PUT 403 | For a direct PUT, check signed headers and expiration. Ask the backend owner to verify bucket write access. |
+| 503 R2_NOT_CONFIGURED | Ask the backend owner to check the R2 endpoint, bucket and credentials. |

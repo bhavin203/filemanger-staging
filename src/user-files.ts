@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { account, body } from './account';
+import { account, body, storageFolder } from './account';
 import { ApiError, db, failure, json, owner, signedGet } from './server';
 
 const fileNotFound = () => new ApiError(404, 'NOT_FOUND', 'File not found.');
@@ -7,16 +7,16 @@ const fileNotFound = () => new ApiError(404, 'NOT_FOUND', 'File not found.');
 async function currentUser(req: Request) {
   const userId = await owner(req);
   const { rows: [user] } = await db.query(`
-    SELECT id, email, user_type, created_at, updated_at, apple_sub, google_sub, firebase_uid, firebase_provider
+    SELECT id, email, user_type, created_at, updated_at, apple_sub, google_sub
     FROM users WHERE id=$1`, [userId]);
-  const authid = user?.firebase_uid ?? user?.apple_sub ?? user?.google_sub ?? null;
+  const authid = user?.apple_sub ?? user?.google_sub ?? null;
   const requestedId = new URL(req.url).searchParams.get('authid');
   if (!user || (requestedId !== null && requestedId !== authid)) {
     throw new ApiError(404, 'NOT_FOUND', 'User not found.');
   }
   return {
     id: userId, authid, email: user.email, user_type: user.user_type,
-    provider: user.firebase_provider ?? (user.apple_sub ? 'apple' : user.google_sub ? 'google' : null),
+    provider: user.apple_sub ? 'apple' : user.google_sub ? 'google' : null,
     createdAt: user.created_at, updatedAt: user.updated_at,
   };
 }
@@ -27,7 +27,8 @@ export async function getUserDetails(req: Request) {
     const { rows: [files] } = await db.query(
       "SELECT count(*)::text AS total FROM nodes WHERE user_id=$1 AND kind='FILE' AND state='ACTIVE'", [user.id],
     );
-    return json({ ...user, ...await account(user.id), totalFiles: files.total });
+    const [storage, folder] = await Promise.all([account(user.id), storageFolder(user.id)]);
+    return json({ ...user, ...storage, storageFolder: folder, totalFiles: files.total });
   } catch (error) { return failure(error); }
 }
 
@@ -37,14 +38,15 @@ export async function listFiles(req: Request) {
     const params = new URL(req.url).searchParams;
     const query = z.object({
       limit: z.coerce.number().int().min(1).max(100),
+      parentId: z.uuid().nullable(),
       cursor: z.uuid().nullable(),
-    }).safeParse({ limit: params.get('limit') ?? 50, cursor: params.get('cursor') });
-    if (!query.success) throw new ApiError(400, 'INVALID_INPUT', 'Invalid limit or cursor.');
-    const { limit, cursor } = query.data;
+    }).safeParse({ limit: params.get('limit') ?? 50, parentId: params.get('parentId'), cursor: params.get('cursor') });
+    if (!query.success) throw new ApiError(400, 'INVALID_INPUT', 'Invalid limit, parentId or cursor.');
+    const { limit, cursor, parentId } = query.data;
     const { rows: [page] } = await db.query(`
       SELECT
         (SELECT count(*)::text FROM nodes
-         WHERE user_id=$1 AND kind='FILE' AND state='ACTIVE') AS total,
+         WHERE user_id=$1 AND kind='FILE' AND state='ACTIVE' AND ($4::uuid IS NULL OR parent_id=$4)) AS total,
         COALESCE((
           SELECT json_agg(page ORDER BY page.id)
           FROM (
@@ -52,10 +54,11 @@ export async function listFiles(req: Request) {
               content_type AS "contentType", created_at AS "createdAt"
             FROM nodes
             WHERE user_id=$1 AND kind='FILE' AND state='ACTIVE'
+              AND ($4::uuid IS NULL OR parent_id=$4)
               AND ($2::uuid IS NULL OR id>$2)
             ORDER BY id LIMIT $3
           ) page
-        ), '[]'::json) AS files`, [user.id, cursor, limit + 1]);
+        ), '[]'::json) AS files`, [user.id, cursor, limit + 1, parentId]);
     const hasMore = page.files.length > limit;
     const files = page.files.slice(0, limit);
     return json({ files, totalFiles: page.total, nextCursor: hasMore ? files.at(-1).id : null });

@@ -53,7 +53,23 @@ export async function owner(req: Request): Promise<string> {
   return userId;
 }
 export function hash(x: unknown) { return createHash('sha256').update(JSON.stringify(x)).digest('hex'); }
+export function requireStorage() {
+  const { R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY } = process.env;
+  if (!bucket || !R2_ENDPOINT || R2_ENDPOINT.includes('//account.r2.') ||
+      !R2_ACCESS_KEY_ID || R2_ACCESS_KEY_ID === 'replace-me' ||
+      !R2_SECRET_ACCESS_KEY || R2_SECRET_ACCESS_KEY === 'replace-me') {
+    throw new ApiError(503, 'R2_NOT_CONFIGURED', 'Configure the R2 endpoint, bucket and access keys on the server.');
+  }
+}
+
+export async function putFile(key: string, bytes: Buffer, contentType: string) {
+  await r2.send(new PutObjectCommand({
+    Bucket: bucket, Key: key, Body: bytes, ContentLength: bytes.length, ContentType: contentType, IfNoneMatch: '*',
+  }));
+}
+
 export async function issueUploadUrl(userId: string, uploadId: string) {
+  requireStorage();
   const client = await db.connect();
   try {
     await client.query('BEGIN');
