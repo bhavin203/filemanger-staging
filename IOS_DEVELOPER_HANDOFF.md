@@ -17,15 +17,15 @@ Local login, refresh, file listing and logout passed. The latest staging deploym
 
 | Postman request | Check |
 |---|---|
-| Authentication → 1. Login | HTTP 200. The script saves `access_token` and `refresh_token`. |
+| Authentication → 1. Login | HTTP 200. The script saves `access_token`, `refresh_token` and `session_base_url`. The refresh script sends the cookie explicitly. |
 | Get my user details | Record `usedBytes`, `availableBytes`, `storageFolder` and `totalFiles`. |
 | Create folder → List folders | HTTP 201 on creation. Find the saved `folder_id` in the list. |
 | Upload file | Under **Body → form-data**, choose a small file for `file`. Enable `parentId` to use the folder. Success saves `file_id`. |
 | List my files → List files in folder | Match the uploaded ID. The folder view applies when you enabled `parentId`. |
 | Get download URL by file ID | Open the returned URL within five minutes and compare the downloaded file with the original. |
 | Get my user details | Verify the file count and used bytes increased after completion. |
-| 2. Refresh token → List my files | Refresh immediately to test rotation. The script replaces both tokens. |
-| Logout | The session is revoked and Postman clears both tokens. Protected requests should return 401. |
+| 2. Refresh token → List my files | Refresh immediately to test rotation. Postman saves the new access token and cookie. |
+| Logout | The session is revoked and Postman clears the access token and cookie. Protected requests should return 401. |
 
 ## Implement the iOS session
 
@@ -33,7 +33,7 @@ Send JSON with `Content-Type: application/json`. Login and refresh omit the Auth
 
 ### Response values
 
-Missing response values use the empty string `""`, including email, root parentId, pending nodeId and the last page cursor. Dates such as `createdAt`, `updatedAt`, `refreshExpiresAt`, `expiresAt` and `urlExpiresAt` are integer Unix seconds. For example, `1797933937` represents 22 December 2026 at 10:05:37 UTC. For nullable dates, handle `""` before decoding an Int64. Request bodies still accept JSON null for a root parentId.
+Missing response values use the empty string `""`, including email, root parentId, pending nodeId and the last page cursor. Dates such as `createdAt`, `updatedAt`, `expiresAt` and `urlExpiresAt` are integer Unix seconds. For example, `1797933937` represents 22 December 2026 at 10:05:37 UTC. For nullable dates, handle `""` before decoding an Int64. Request bodies still accept JSON null for a root parentId.
 
 ### Login
 
@@ -62,18 +62,15 @@ struct Session: Decodable {
     let userId: String
     let accessToken: String
     let expiresIn: Int
-    let refreshToken: String
-    let refreshExpiresAt: Int64
 }
 ```
 
-Decode both login and refresh as `APIResponse<Session>`. Login also includes a `user` profile. Save the token pair together in Keychain. Keep database credentials, signing keys and R2 keys on the backend.
+Decode both login and refresh as `APIResponse<Session>`. Login also includes a `user` profile. Store accessToken in Keychain and retain the login authid. Keep database credentials, signing keys and R2 keys on the backend.
 
 ### Refresh and logout
 
-- The JWT lasts **24 hours** (`expiresIn = 86400`). The refresh deadline is **30 days from login**. Convert `refreshExpiresAt` with `Date(timeIntervalSince1970: TimeInterval(session.refreshExpiresAt))`.
-- On expiry or a protected request's first 401, send `POST /auth/refresh` with `{"refreshToken":"<current refresh token>"}`. Run one refresh at a time. Have concurrent requests await the same result.
-- Each refresh token works once. Save both replacement tokens before retrying the original request once. Preserve the original upload idempotency key. A refresh 401 requires a new login.
+- The access token lasts 24 hours. Use the same host and a persistent URLSession cookie store for login and refresh. Login sets an HTTP-only fm_refresh cookie, renewed for up to 400 days on each refresh.
+- On expiry send POST /auth/refresh with JSON {"authid":"<login authid>"} and no bearer header. URLSession sends the cookie automatically. Serialize refresh calls and save the new JWT before retrying the original request once. A missing cookie, mismatched ID or revoked session requires login again.
 - For sign-out, send `POST /auth/logout` with the current bearer JWT and clear the saved session.
 
 ## Files and storage

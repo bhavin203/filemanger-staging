@@ -10,7 +10,7 @@
 1. Configure the backend with matching backend JWT signing keys.
 2. Set `provider` to `apple` or `google` and `authid` to a unique test ID in your private environment. Reuse that ID to access the same test account. Email is optional.
 3. Send **Login**. Expect HTTP 200 with the saved user and a 24-hour `data[0].accessToken`. The collection automatically saves it as `access_token`.
-4. Send the file and user requests. They inherit the backend JWT from the collection. Use **Refresh token** immediately or after expiry. Postman sends the saved refresh_token without a bearer header and replaces both tokens. Repeat **Get my user details** to verify access. After logout or 30 days from login, sign in again.
+4. Send the file and user requests. They inherit the backend JWT from the collection. Use **Refresh token** immediately or after expiry. Send only `{"authid":"{{authid}}"}` on the same host with cookies enabled. Run Login first in the selected private environment. The collection sends the saved credential as the fm_refresh cookie and rotates it after refresh. Postman saves the new 24-hour JWT. Login again if the cookie is missing or revoked.
 
 For folder uploads, send **Create folder**, **List folders**, then **Init upload in folder** in place of **Init upload** below. After completion, send **List files in folder**.
 

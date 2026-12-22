@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { atomic, body, limit } from './account';
-import { issueTokens } from './auth';
-import { ApiError, failure, json } from './server';
+import { authIdSchema, issueTokens, sessionResponse } from './auth';
+import { ApiError, failure } from './server';
 
 const loginInput = z.object({
   provider: z.enum(['apple', 'google']),
-  authid: z.string().regex(/^[A-Za-z0-9_.-]{1,255}$/).refine(id => id !== '.' && id !== '..'),
+  authid: authIdSchema,
   email: z.union([z.email(), z.literal('')]).nullish(),
   user_type: z.string().trim().min(1).max(32).optional(),
 }).strict();
@@ -23,7 +23,7 @@ export async function login(req: Request) {
     // Only the fixed provider mapping supplies SQL identifiers.
     const column = provider === 'apple' ? 'apple_sub' : 'google_sub';
     stage = 'login.user';
-    return json(await atomic(async client => {
+    return sessionResponse(await atomic(async client => {
       const { rows: [user] } = await client.query(`
         INSERT INTO users(id,${column},email,user_type,created_at,updated_at)
         VALUES(gen_random_uuid(),$1,$2,COALESCE($3,'user'),now(),now())

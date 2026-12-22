@@ -38,8 +38,8 @@ Out of scope for MVP: web UI, third-party drive connections, File Provider exten
 | Signed PUT/part URL lifetime | 15 minutes; renew for interrupted uploads |
 | Signed GET lifetime | 5 minutes; refresh for a delayed retry |
 | Upload session lifetime | 24 hours; adjustable and periodically cleaned |
-| Access token lifetime | 15 minutes |
-| Refresh token lifetime | 30 days, rotation and revocation |
+| Access token lifetime | 24 hours |
+| Refresh token lifetime | No fixed expiry, single use with rotation and revocation |
 
 GB means decimal GB for customer quotas; MiB means binary MiB for transfer sizes. Store all byte counts in PostgreSQL bigint; return byte counts as decimal strings to avoid JavaScript precision issues. Pricing, quotas, product IDs, retention and trial rules are configuration, not iOS hardcoded assertions.
 
@@ -207,7 +207,7 @@ X-Platform: ios
 2. iOS invokes AuthenticationServices / Sign in with Apple using the properly SHA-256 encoded nonce expected in the Apple token. Send identityToken, authorizationCode and challengeId to the backend over TLS.
 3. Backend validates the Apple identity token's signature from Apple's official JWKS, expected issuer and audience (real app identifier), expiry, nonce and stable subject. Validate/exchange the authorization code with Apple's official token endpoint; reject replay and consume challenge atomically. Store necessary Apple refresh token encrypted at rest for account revocation, never send it back to iOS. Use stable Apple subject + provider as identity, never the user's email as identity.
 4. On success find/create internal user and stable random UUID used for appAccountToken. Handle Apple private relay email and absent name on later logins; do not require email.
-5. Issue a signed access JWT (15 minutes) containing user UUID as sub, sid, iss, aud, iat, exp, jti. Issue an opaque cryptographically random refresh token with 30-day expiry. Store only a keyed hash of refresh token, not its plaintext; keep session and token family.
+5. Issue a signed access JWT (24 hours) containing user UUID as sub, sid, iss, aud, iat, exp, jti. Issue an opaque cryptographically random refresh token with no fixed expiry. Store only a SHA-256 hash of the refresh token, not its plaintext; keep session and token family.
 6. iOS stores access/refresh credentials in Keychain, not UserDefaults; refresh on expiry.
 7. Refresh endpoint atomically invalidates old refresh token and issues new one; use one refresh at a time on client; detect reuse and revoke affected session family. Logout revokes session. Account deletion revokes all sessions.
 8. Existing local-only users do not need to create an account to access their current local files. Ask sign-in only when they choose cloud features.

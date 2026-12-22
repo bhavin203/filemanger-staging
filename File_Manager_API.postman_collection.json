@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "File Manager Cloud - Login and Files",
-    "description": "Login or Refresh saves both tokens in the active private environment. Protected requests inherit access_token.",
+    "description": "Select a private environment and run Login first. Login and Refresh save the JWT and session credential for the same backend.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -65,6 +65,7 @@
                   "  const session = pm.response.json().data[0];",
                   "  pm.environment.set(\"access_token\", session.accessToken);",
                   "  pm.environment.set('refresh_token', session.refreshToken);",
+                  "  pm.environment.set('session_base_url', pm.variables.replaceIn('{{base_url}}'));",
                   "}"
                 ]
               }
@@ -98,6 +99,20 @@
           "name": "2. Refresh token",
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const token = pm.environment.get('refresh_token');",
+                  "const base = pm.environment.get('session_base_url');",
+                  "if (!token || !base || pm.variables.replaceIn(pm.request.url.toString()) !== base + '/auth/refresh') {",
+                  "  throw new Error('Select a private environment and run Login on this base_url first.');",
+                  "}",
+                  "pm.request.headers.upsert({ key: 'Cookie', value: 'fm_refresh=' + token });"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -106,6 +121,7 @@
                   "  const session = pm.response.json().data[0];",
                   "  pm.environment.set(\"access_token\", session.accessToken);",
                   "  pm.environment.set('refresh_token', session.refreshToken);",
+                  "  pm.environment.set('session_base_url', pm.variables.replaceIn('{{base_url}}'));",
                   "}"
                 ]
               }
@@ -125,14 +141,18 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"refreshToken\": \"{{refresh_token}}\"\n}",
+              "raw": "{\n  \"authid\": \"{{authid}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             },
-            "description": "Use once per renewal. Saves the replacement pair automatically."
+            "description": "Run Login first in the same private environment. The script sends the saved session cookie and updates it after each refresh."
+          },
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
           }
         },
         {
@@ -150,6 +170,7 @@
                   "if (pm.response.code === 200) {",
                   "  pm.environment.unset('access_token');",
                   "  pm.environment.unset('refresh_token');",
+                  "  pm.environment.unset('session_base_url');",
                   "}"
                 ]
               }
