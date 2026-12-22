@@ -10,16 +10,23 @@ const r2 = new S3Client({ region: 'auto', endpoint: process.env.R2_ENDPOINT, cre
 const bucket = process.env.R2_BUCKET ?? '';
 export const input = z.object({ name: z.string().min(1).max(255).refine(x => x.trim() !== '' && x !== '.' && x !== '..' && !/[\\/\u0000-\u001f\u007f]/u.test(x)), parentId: z.uuid().nullable().default(null), sizeBytes: z.string().regex(/^[1-9]\d{0,9}$/).transform(BigInt).refine(x => x <= 5_000_000_000n), contentType: z.string().min(1).max(200).regex(/^[\x20-\x7e]+$/), replaceFileId: z.null().optional(), expectedRevision: z.null().optional() });
 export class ApiError extends Error { constructor(public status: number, public code: string, message: string) { super(message); } }
-export function failure(error: unknown): Response {
+export function failure(error: unknown, stage?: string): Response {
+  const requestId = randomUUID();
   const problem = error instanceof ApiError
     ? error
     : new ApiError(503, 'SERVICE_UNAVAILABLE', 'Please retry later.');
+  if (problem.status >= 500) {
+    const code = (error as { code?: unknown } | null)?.code;
+    // Raw exceptions may include connection strings, SQL parameters or key material.
+    const cause = typeof code === 'string' && /^[A-Z0-9_]{3,64}$/.test(code) ? code : undefined;
+    console.error(JSON.stringify({ requestId, stage, error: problem.code, cause }));
+  }
   return Response.json({ isError: true, data: [], message: problem.message }, {
     status: problem.status,
     headers: {
       'Cache-Control': 'no-store',
       'X-Error-Code': problem.code,
-      'X-Request-ID': randomUUID(),
+      'X-Request-ID': requestId,
     },
   });
 }
@@ -31,14 +38,27 @@ export function json(data: unknown, status = 200): Response {
     headers: { 'Cache-Control': 'no-store' },
   });
 }
+export function jwtSetting(name: string) {
+  const value = process.env[name]?.trim().replace(/^(['"])([\s\S]*)\1$/, '$2').trim();
+  if (!value) throw new ApiError(503, 'MISSING_' + name, 'Sign in is temporarily unavailable.');
+  return value.replace(/\\r\\n|\\n/g, '\n');
+}
+
+export async function verificationKey() {
+  const pem = jwtSetting('AUTH_JWT_PUBLIC_KEY');
+  try {
+    return await importSPKI(pem, 'RS256');
+  } catch {
+    throw new ApiError(503, 'INVALID_JWT_PUBLIC_KEY', 'Sign in is temporarily unavailable.');
+  }
+}
+
 export async function owner(req: Request): Promise<string> {
   const match = /^Bearer (.+)$/.exec(req.headers.get('authorization') ?? '');
   if (!match) throw new ApiError(401,'UNAUTHORIZED','Sign in required.');
-  const issuer = process.env.AUTH_JWT_ISSUER;
-  const audience = process.env.AUTH_JWT_AUDIENCE;
-  const publicKey = process.env.AUTH_JWT_PUBLIC_KEY;
-  if (!issuer || !audience || !publicKey) throw new ApiError(503,'AUTH_UNAVAILABLE','Sign in is temporarily unavailable.');
-  const key = await importSPKI(publicKey.replace(/\\n/g,'\n'),'RS256');
+  const issuer = jwtSetting('AUTH_JWT_ISSUER');
+  const audience = jwtSetting('AUTH_JWT_AUDIENCE');
+  const key = await verificationKey();
   const keyId = process.env.AUTH_JWT_KEY_ID;
   let userId: string;
   let sessionId: string;

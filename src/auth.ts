@@ -1,6 +1,6 @@
 ﻿import { randomBytes, randomUUID } from 'node:crypto';
-import { importPKCS8, importSPKI, jwtVerify, SignJWT } from 'jose';
-import { ApiError, db, failure, hash, json, owner } from './server';
+import { importPKCS8, jwtVerify, SignJWT } from 'jose';
+import { ApiError, db, failure, hash, json, jwtSetting, owner, verificationKey } from './server';
 
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -9,21 +9,17 @@ import { atomic, body, limit } from './account';
 const expiresIn = 86_400;
 const refreshInput = z.object({ refreshToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict();
 
-function setting(name: string) {
-  const value = process.env[name]?.trim();
-  if (!value) throw new ApiError(503, 'AUTH_UNAVAILABLE', 'Sign in is temporarily unavailable.');
-  return value.replaceAll('\\n', '\n');
-}
-
-async function verificationKey() {
-  return importSPKI(setting('AUTH_JWT_PUBLIC_KEY'), 'RS256');
-}
-
 async function signAccessToken(userId: string, sessionId: string) {
-  const key = await importPKCS8(setting('AUTH_SIGNING_PRIVATE_KEY'), 'RS256');
+  const pem = jwtSetting('AUTH_SIGNING_PRIVATE_KEY');
+  let key;
+  try {
+    key = await importPKCS8(pem, 'RS256');
+  } catch {
+    throw new ApiError(503, 'INVALID_JWT_PRIVATE_KEY', 'Sign in is temporarily unavailable.');
+  }
   const issuedAt = Math.floor(Date.now() / 1000);
-  const issuer = setting('AUTH_JWT_ISSUER');
-  const audience = setting('AUTH_JWT_AUDIENCE');
+  const issuer = jwtSetting('AUTH_JWT_ISSUER');
+  const audience = jwtSetting('AUTH_JWT_AUDIENCE');
   const accessToken = await new SignJWT({ sid: sessionId })
     .setProtectedHeader({ alg: 'RS256', kid: process.env.AUTH_JWT_KEY_ID })
     .setIssuer(issuer)
@@ -33,7 +29,12 @@ async function signAccessToken(userId: string, sessionId: string) {
     .setIssuedAt(issuedAt)
     .setExpirationTime(issuedAt + expiresIn)
     .sign(key);
-  await jwtVerify(accessToken, await verificationKey(), { algorithms: ['RS256'], issuer, audience });
+  const publicKey = await verificationKey();
+  try {
+    await jwtVerify(accessToken, publicKey, { algorithms: ['RS256'], issuer, audience });
+  } catch {
+    throw new ApiError(503, 'JWT_KEY_PAIR_INVALID', 'Sign in is temporarily unavailable.');
+  }
   return { accessToken, expiresIn, userId };
 }
 
