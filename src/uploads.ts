@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { atomic, storageFolder } from './account';
+import { atomic, uploadStoragePrefix, validateUploadPrefix } from './account';
 import type { z } from 'zod';
 import { ApiError, db, failure, head, input, json } from './server';
 
@@ -24,19 +24,14 @@ export async function reserveUpload(user: string, p: z.infer<typeof input>, key:
     if (BigInt(account.used_bytes) + BigInt(account.reserved_bytes) + sizeBytes > BigInt(account.quota_bytes)) {
       throw new ApiError(403, 'QUOTA_EXCEEDED', 'Cloud storage quota exceeded.');
     }
-    if (parentId) {
-      const parent = await client.query(
-        "SELECT 1 FROM nodes WHERE id=$1 AND user_id=$2 AND kind='FOLDER' AND state='ACTIVE'", [parentId, user],
-      );
-      if (!parent.rowCount) throw new ApiError(404, 'PARENT_NOT_FOUND', 'Folder not found.');
-    }
+    const prefix = await uploadStoragePrefix(user, parentId, client);
+    validateUploadPrefix(prefix);
     const { rows: [pending] } = await client.query(
       "SELECT count(*)::int AS n FROM uploads WHERE user_id=$1 AND state IN ('PENDING','FINALIZING')", [user],
     );
     if (pending.n >= 10) throw new ApiError(429, 'UPLOAD_LIMIT', 'Too many pending uploads.');
 
-    const folder = await storageFolder(user, client);
-    const baseKey = `${folder}/${randomUUID()}`;
+    const baseKey = `${prefix}/${randomUUID()}`;
     const namedKey = `${baseKey}_${name}`;
     const objectKey = Buffer.byteLength(namedKey) <= 1024 ? namedKey : baseKey;
     const { rows: [upload] } = await client.query(`

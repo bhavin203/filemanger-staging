@@ -16,7 +16,36 @@ For folder uploads, send **Create folder**, **List folders**, then **Init upload
 
 ## 3. Upload in one request
 
-Select **Upload file** and open **Body → form-data**. Send `POST /upload` with the backend bearer JWT and multipart form-data. Choose one non-empty file under `file`. Optionally set `parentId` to a folder UUID. The API derives the name, MIME type and size. A successful response contains `data[0].state` equal to `COMPLETED` and a `nodeId` for downloads. Reuse the same optional `Idempotency-Key` for retries. The request body limit including form fields is 64 MiB locally and 4.5 MB on Vercel. Use the direct upload flow below for larger files. Check **Get my user details** for storageFolder, usedBytes and totalFiles. Verify with **List my files**. **Get download URL by file ID** uses the file_id saved by **Upload file**. Open the returned URL within five minutes.
+Select **Upload file** and open **Body → form-data**. Send `POST /upload` with the backend bearer JWT and multipart form-data. Add one **File** part named `file` per selected file. Optionally set `parentId` to a folder UUID for all the files. The API derives each name, MIME type and size. On success, `data[0].state` is `COMPLETED`. A single file returns `data[0].nodeId`. Multiple files return `data[0].files`, with `name` and `nodeId` in part order. For retries, resend the same parts in the same order with the same `Idempotency-Key`. The request body limit including all files and fields is 64 MiB locally and 4.5 MB by default on Vercel. Use the direct upload flow below for larger files. Verify with **List my files** and use a `nodeId` to request a download URL.
+
+### Upload a folder in one request using a manifest
+
+Send `POST /upload` with the bearer JWT and `multipart/form-data`. Add one **Text** part named `folder` containing the JSON below. Add two **File** parts both named `file`, selecting `cover.jpg` first and `clip.mp4` second. The `files` array matches the order of the binary parts. All paths are relative to the new folder. `directories` is optional and can include empty folders. Omit the optional form field `parentId` to create the folder at the account root.
+
+In the app, a folder picker can populate these parts automatically from one folder selection. In Postman, attach the files individually under `file` and enter the corresponding paths under `folder`.
+
+```json
+{"name":"Vacation","files":["cover.jpg","Videos/clip.mp4"],"directories":["Notes"]}
+```
+
+On success, `data[0]` contains `folderId`, `state: "COMPLETED"` and `files` with a `path` and `nodeId` for each uploaded file. Send an `Idempotency-Key` and reuse it with the same parts in the same order to retry. A request that fails partway can leave folders and completed files visible. Retrying with the same key and payload reuses them. The request size limit applies to the whole folder upload. File parts must be non-empty.
+
+In R2, new file objects use the user's storage prefix and their folder path, such as `user_<authid>/Vacation/Videos/<uuid>_clip.mp4`. An empty folder uploaded in the manifest uses a zero-byte folder marker. The API returns the original filename.
+
+### Check file counts and live progress
+
+1. Send a single file to `POST /upload`. Check that `data[0]` still contains `state` and `nodeId`.
+2. Send two files under two `file` parts. Check that `data[0].files` has two entries and the counts are `totalFiles: 2`, `uploadedFiles: 2`, and `remainingFiles: 0`.
+3. Repeat with the folder example above. Check the same counts, the `folderId`, and the relative paths in `files`. Empty directories do not count as files.
+4. Add `?progress=1` to a multi-file or folder upload. Read the response as newline-delimited JSON. Use `curl.exe -N` to see each line as it arrives. Postman can be used to inspect the response after it completes.
+
+```powershell
+curl.exe -N "$env:FILEMANAGER_BASE_URL/upload?progress=1" -H "Authorization: Bearer $env:FILEMANAGER_TOKEN" -H "Idempotency-Key: $([guid]::NewGuid())" -F "file=@cover.jpg" -F "file=@clip.mp4"
+```
+
+Set `FILEMANAGER_BASE_URL` to the API base URL ending in `/api/v1`, and `FILEMANAGER_TOKEN` to a valid access token. Run the command from the directory containing the sample files.
+
+Each `type: "progress"` line contains `totalFiles`, `uploadedFiles`, and `remainingFiles`. Progress starts once the server has received and parsed the multipart body, and increases when each file completes in storage. The final `type: "result"` line contains `status` and the usual JSON payload in `response`. Once streaming begins, use that final status to determine success, since the HTTP response itself has already started. On a partial failure, the last progress line shows how many files completed. Retry with the same idempotency key and payload.
 
 ## 4. Direct upload and download
 

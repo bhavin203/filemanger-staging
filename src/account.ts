@@ -1,4 +1,4 @@
-import { ApiError, db, folderUsage } from './server';
+import { ApiError, db, folderUsage, input } from './server';
 import type { PoolClient } from 'pg';
 
 // Both provider columns are unique individually. Keep the first account's folder
@@ -17,6 +17,33 @@ export async function storageFolder(userId: string, client: Pick<PoolClient, 'qu
   if (!user.authid) return `user_~${userId}`;
   const suffix = user.duplicate ? `~${userId}` : '';
   return `user_${encodeURIComponent(user.authid)}${suffix}`;
+}
+
+export function validateUploadPrefix(prefix: string) {
+  if (Buffer.byteLength(prefix) + 37 > 1024) {
+    throw new ApiError(400, 'FOLDER_PATH_TOO_LONG', 'The folder path is too long for storage.');
+  }
+}
+
+export async function uploadStoragePrefix(userId: string, parentId: string | null, client: PoolClient) {
+  const root = await storageFolder(userId, client);
+  if (!parentId) return root;
+
+  const { rows: [folder] } = await client.query<{ names: string[] }>(`
+    WITH RECURSIVE ancestors AS (
+      SELECT id, parent_id, ARRAY[id] AS ids, ARRAY[name] AS names
+      FROM nodes WHERE id=$1 AND user_id=$2 AND kind='FOLDER' AND state='ACTIVE'
+      UNION ALL
+      SELECT parent.id, parent.parent_id, ancestors.ids || parent.id, parent.name || ancestors.names
+      FROM ancestors JOIN nodes AS parent ON parent.id=ancestors.parent_id
+      WHERE parent.user_id=$2 AND parent.kind='FOLDER' AND parent.state='ACTIVE'
+        AND parent.id <> ALL(ancestors.ids)
+    )
+    SELECT names FROM ancestors WHERE parent_id IS NULL`, [parentId, userId]);
+  if (!folder || folder.names.some(name => !input.shape.name.safeParse(name).success)) {
+    throw new ApiError(404, 'PARENT_NOT_FOUND', 'Folder not found.');
+  }
+  return [root, ...folder.names].join('/');
 }
 
 export async function atomic<T>(work:(c:PoolClient)=>Promise<T>) {

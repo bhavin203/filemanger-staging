@@ -3,6 +3,20 @@ import { account, body } from './account';
 import { ApiError, db, failure, json, owner, signedGet } from './server';
 
 const fileNotFound = () => new ApiError(404, 'NOT_FOUND', 'File not found.');
+const previewContentTypes = new Set([
+  'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif',
+  'image/heic', 'image/heif', 'image/bmp', 'image/tiff',
+]);
+
+type ListedFile = {
+  id: string;
+  name: string;
+  parentId: string | null;
+  sizeBytes: string | null;
+  contentType: string | null;
+  createdAt: number;
+  objectKey: string | null;
+};
 
 async function currentUser(req: Request) {
   const userId = await owner(req);
@@ -39,7 +53,7 @@ export async function listFiles(req: Request) {
     }).safeParse({ limit: params.get('limit') ?? 50, parentId: params.get('parentId'), cursor: params.get('cursor') });
     if (!query.success) throw new ApiError(400, 'INVALID_INPUT', 'Invalid limit, parentId or cursor.');
     const { limit, cursor, parentId } = query.data;
-    const { rows: [page] } = await db.query(`
+    const { rows: [page] } = await db.query<{ total: string; files: ListedFile[] }>(`
       SELECT
         (SELECT count(*)::text FROM nodes
          WHERE user_id=$1 AND kind='FILE' AND state='ACTIVE' AND ($4::uuid IS NULL OR parent_id=$4)) AS total,
@@ -47,7 +61,8 @@ export async function listFiles(req: Request) {
           SELECT json_agg(page ORDER BY page.id)
           FROM (
             SELECT id, name, parent_id AS "parentId", size_bytes::text AS "sizeBytes",
-              content_type AS "contentType", floor(extract(epoch FROM created_at)) AS "createdAt"
+              content_type AS "contentType", floor(extract(epoch FROM created_at)) AS "createdAt",
+              object_key AS "objectKey"
             FROM nodes
             WHERE user_id=$1 AND kind='FILE' AND state='ACTIVE'
               AND ($4::uuid IS NULL OR parent_id=$4)
@@ -56,8 +71,14 @@ export async function listFiles(req: Request) {
           ) page
         ), '[]'::json) AS files`, [user.id, cursor, limit + 1, parentId]);
     const hasMore = page.files.length > limit;
-    const files = page.files.slice(0, limit);
-    return json({ files, totalFiles: page.total, nextCursor: hasMore ? files.at(-1).id : null });
+    const files = await Promise.all(page.files.slice(0, limit).map(async ({ objectKey, ...file }) => {
+      const mimeType = file.contentType?.split(';', 1)[0].trim().toLowerCase();
+      const previewImageUrl = objectKey && mimeType && previewContentTypes.has(mimeType)
+        ? await signedGet(objectKey, mimeType)
+        : '';
+      return { ...file, previewImageUrl };
+    }));
+    return json({ files, totalFiles: page.total, nextCursor: hasMore ? files.at(-1)?.id : null });
   } catch (error) { return failure(error); }
 }
 

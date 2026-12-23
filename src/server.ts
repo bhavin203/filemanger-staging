@@ -157,9 +157,12 @@ export async function issueUploadUrl(userId: string, uploadId: string) {
 }
 export async function head(key:string) { return r2.send(new HeadObjectCommand({Bucket:bucket,Key:key})); }
 export async function remove(key:string) { return r2.send(new DeleteObjectCommand({Bucket:bucket,Key:key})); }
-export async function signedGet(key: string) {
+export async function signedGet(key: string, previewContentType?: string) {
   return getSignedUrl(r2, new GetObjectCommand({
-    Bucket: bucket, Key: key, ResponseContentDisposition: 'attachment',
+    Bucket: bucket,
+    Key: key,
+    ResponseContentDisposition: previewContentType ? 'inline' : 'attachment',
+    ResponseContentType: previewContentType,
   }), { expiresIn: 300 });
 }
 export function uploadView(row: any) { return { uploadId:row.id,state:row.state,expiresAt:row.expires_at,expectedBytes:String(row.expected_bytes),nodeId:row.node_id }; }

@@ -80,7 +80,7 @@ Decode both login and refresh as `APIResponse<Session>`. Login also includes a `
 | Storage | `GET /users/details` returns `quotaBytes`, `usedBytes`, `reservedBytes`, `availableBytes`, `totalFiles` and `storageFolder`. Decode byte counts and totalFiles as decimal strings. usedMB is a number in decimal megabytes. Available space excludes active reservations for objects still missing from R2. |
 | Create folder | `POST /folders` with `{"name":"Documents","parentId":null}`. Save `data[0].id`. For a subfolder, pass its parent's UUID. |
 | Browse folders | `GET /folders` lists root folders. Add `?parentId=<uuid>` for children. Read `folders` and `nextCursor`. |
-| Browse files | `GET /files?limit=50` lists all active files across folders. Add `&parentId=<uuid>` for one folder. Read `files`, `totalFiles` and `nextCursor`. |
+| Browse files | `GET /files?limit=50` lists all active files across folders. Add `&parentId=<uuid>` for one folder. Read `files`, `totalFiles` and `nextCursor`. Load `files[].previewImageUrl` directly to display supported raster images. The signed link expires after five minutes. Fetch the list again for a fresh link. An empty string means no preview is available. |
 | Download | `POST /files/download-url` with `{"fileId":"<file UUID>"}` or `{"fileName":"photo.jpg"}`. Use `URLSession` to GET the returned `url` before `expiresAt`. Request a fresh link after expiry. |
 
 For both lists, send `cursor=<nextCursor>` with the same filters until `nextCursor` is `""`. File IDs come from `files[].id` or the completed upload's `nodeId`. Prefer IDs when filenames repeat.
@@ -89,9 +89,11 @@ The backend derives the R2 folder from the session, for example `user_ios-test-8
 
 ## Upload one file
 
-Send **POST /upload** with the bearer JWT and `multipart/form-data`. Add one non-empty binary part named `file`, with its original filename and MIME type. Use `application/octet-stream` when unknown. Optionally add a text part named `parentId` containing a folder UUID. Omit this field for root uploads. Postman generates the multipart boundary automatically. In Swift, use the same boundary in the header and encoded body.
+Send **POST /upload** with the bearer JWT and `multipart/form-data`. Add one non-empty binary part named `file` per selected file, with its original filename and MIME type. Use `application/octet-stream` when unknown. Optionally add a text part named `parentId` containing a folder UUID. Omit this field for root uploads. For a folder tree, gather the files from the native folder picker and send the `folder` JSON manifest with the matching `file` parts as described in the [Postman guide](API_TESTING.md#upload-a-folder-in-one-request-using-a-manifest). In Swift, use the same multipart boundary in the header and encoded body.
 
-Use a fresh UUID in `Idempotency-Key` for each logical upload and reuse it for retries. The server calculates size and stores the metadata. Expect HTTP 200 with `data[0].state` equal to `COMPLETED` and a `nodeId`. A pending reservation alone does not confirm storage.
+Use a fresh UUID in `Idempotency-Key` for each upload request. When retrying, send the same parts in the same order with that key. Expect HTTP 200 with `data[0].state` equal to `COMPLETED`. A single file returns `data[0].nodeId`. Multiple files return `data[0].files` with `name` and `nodeId`. A folder upload returns `data[0].folderId` and `data[0].files` with `path` and `nodeId`.
+
+Multi-file and folder responses include `totalFiles`, `uploadedFiles`, and `remainingFiles`. To show file counts while the server saves files to R2, request `POST /upload?progress=1` and read newline-delimited JSON. Update the UI from each `progress` record. Use the final `result` record's `status` and `response` to finish the upload UI. For the initial transfer to the server, track bytes sent using the upload task's progress. See the [progress test example](API_TESTING.md#check-file-counts-and-live-progress).
 
 The complete multipart body must fit within 64 MiB locally and 4.5 MB on Vercel. For larger files, use the following direct upload flow.
 
