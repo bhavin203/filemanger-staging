@@ -18,19 +18,44 @@ For folder uploads, send **Create folder**, **List folders**, then **Init upload
 
 Select **Upload file** and open **Body → form-data**. Send `POST /upload` with the backend bearer JWT and multipart form-data. Add one **File** part named `file` per selected file. Optionally set `parentId` to a folder UUID for all the files. The API derives each name, MIME type and size. On success, `data[0].state` is `COMPLETED`. A single file returns `data[0].nodeId`. Multiple files return `data[0].files`, with `name` and `nodeId` in part order. For retries, resend the same parts in the same order with the same `Idempotency-Key`. The request body limit including all files and fields is 64 MiB locally and 4.5 MB by default on Vercel. Use the direct upload flow below for larger files. Verify with **List my files** and use a `nodeId` to request a download URL.
 
-### Upload a folder in one request using a manifest
+### Update storage product
 
-Send `POST /upload` with the bearer JWT and `multipart/form-data`. Add one **Text** part named `folder` containing the JSON below. Add two **File** parts both named `file`, selecting `cover.jpg` first and `clip.mp4` second. The `files` array matches the order of the binary parts. All paths are relative to the new folder. `directories` is optional and can include empty folders. Omit the optional form field `parentId` to create the folder at the account root.
+After login, select **User details and files → Update my product**. The request inherits the user's bearer token. Any signed-in user can select their own plan without purchase verification. Use HTTPS outside localhost.
 
-In the app, a folder picker can populate these parts automatically from one folder selection. In Postman, attach the files individually under `file` and enter the corresponding paths under `folder`.
+Send `POST /api/v1/users/product` with JSON `{"product":"com.file.yearly29"}`. The API stores the full ID. It looks for weekly, monthly or yearly anywhere in the ID, ignoring case. With migration 010, joined names such as `brand.basicWeeklyPro`, `proMONTHLY2027` and `premiumYearlyPlus` work too. There is no list of allowed brands or full product IDs. `com.filemanager.weekly` and `com.filemanager.monthly` allow 5 GB. `com.filemanager.yearly` and `com.file.yearly29` allow 25 GB. Short names still work. Unknown or conflicting plans return HTTP 400 without changing storage. Confirm `product` and `quotaBytes` with **Get my user details**. Unassigned accounts return an empty product and retain their original quota.
 
-```json
-{"name":"Vacation","files":["cover.jpg","Videos/clip.mp4"],"directories":["Notes"]}
+The quota is a total storage cap. This endpoint does not verify purchases, renew plans or reset usage. Call it after confirming eligibility. If recorded usage plus reservations exceeds the new quota, HTTP 409 leaves both values unchanged.
+
+### Upload a folder using file parts
+
+Send a binary `file` part for each file. Include the selected folder name in the multipart filename, using forward slashes. Plain filenames stay at the destination root. You can mix loose files and multiple folders. Do not send a `folder` field.
+
+To test directly from PowerShell with Node 22, set `$env:UPLOAD_TOKEN` to your bearer token and run the following from the directory containing `Images`. This sends all files inside Images, including nested files. A client sending only basenames cannot preserve folders.
+
+```powershell
+@'
+const fs = require('node:fs');
+const path = require('node:path');
+const body = new FormData();
+function add(name) {
+  const info = fs.lstatSync(name);
+  if (info.isDirectory()) {
+    for (const child of fs.readdirSync(name)) add(path.join(name, child));
+  } else if (info.isFile()) {
+    body.append('file', new Blob([fs.readFileSync(name)]), name.split(path.sep).join('/'));
+  }
+}
+add('Images');
+// add('Image_20261130_154757.jpeg'); // Optional loose file
+fetch('http://localhost:3000/api/v1/upload', {
+  method: 'POST', headers: { Authorization: 'Bearer ' + process.env.UPLOAD_TOKEN }, body
+}).then(response => response.json()).then(console.log);
+'@ | node
 ```
 
-On success, `data[0]` contains `folderId`, `state: "COMPLETED"` and `files` with a `path` and `nodeId` for each uploaded file. Send an `Idempotency-Key` and reuse it with the same parts in the same order to retry. A request that fails partway can leave folders and completed files visible. Retrying with the same key and payload reuses them. The request size limit applies to the whole folder upload. File parts must be non-empty.
+For a single folder, `data[0]` includes `folderId` and paths relative to that folder. For mixed uploads, `files[].path` includes each top-level folder name and there is no single `folderId`. Each file has a `nodeId`. Send an `Idempotency-Key` and reuse it with the same parts in the same order to retry. A request that fails partway can leave folders and completed files visible. Retrying with the same key and payload reuses them. The request size limit applies to the whole folder upload. File parts must be non-empty.
 
-In R2, new file objects use the user's storage prefix and their folder path, such as `user_<authid>/Vacation/Videos/<uuid>_clip.mp4`. An empty folder uploaded in the manifest uses a zero-byte folder marker. The API returns the original filename.
+In R2, new file objects use the user's storage prefix and their folder path, such as `user_<authid>/Vacation/Videos/<uuid>_clip.mp4`. Empty directories are skipped because they have no file parts. The API returns the original filename.
 
 ### Check file counts and live progress
 

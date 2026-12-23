@@ -60,7 +60,7 @@ export async function atomic<T>(work:(c:PoolClient)=>Promise<T>) {
 export async function account(user:string) {
   const [folder, { rows: [storage] }, { rows: pending }] = await Promise.all([
     storageFolder(user),
-    db.query('SELECT quota_bytes FROM storage_accounts WHERE user_id=$1', [user]),
+    db.query('SELECT u.product, s.quota_bytes FROM public.storage_accounts s JOIN public.users u ON u.id=s.user_id WHERE s.user_id=$1', [user]),
     db.query(`SELECT object_key, expected_bytes FROM uploads
       WHERE user_id=$1 AND state IN ('PENDING','FINALIZING') AND expires_at>now()`, [user]),
   ]);
@@ -71,6 +71,7 @@ export async function account(user:string) {
   return {
     storageFolder: folder,
     totalFiles: String(files),
+    product: storage.product,
     quotaBytes: storage.quota_bytes,
     usedBytes: String(bytes),
     usedMB: Number(bytes) / 1_000_000,

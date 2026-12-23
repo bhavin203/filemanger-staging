@@ -200,7 +200,7 @@
             }
           ]
         },
-        "description": "Choose one file. Enable parentId to upload to a folder. A successful response includes the completed nodeId."
+        "description": "Repeat file for multiple files. For folders, send relative multipart filenames like Images/subfolder/file.ext. See API_TESTING.md for a recursive upload example. Enable parentId to choose a destination folder."
       },
       "event": [
         {
@@ -209,7 +209,7 @@
             "type": "text/javascript",
             "exec": [
               "if (pm.response.code === 200) {",
-              "  pm.environment.set('file_id', pm.response.json().data[0].nodeId);",
+              "  const upload = pm.response.json().data[0]; pm.environment.set('file_id', upload.nodeId || upload.files[0].nodeId);",
               "}"
             ]
           }
@@ -220,11 +220,30 @@
       "name": "User details and files",
       "item": [
         {
+          "name": "Update my product",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/users/product",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product\": \"com.file.yearly29\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "description": "Uses the signed-in user's bearer token. Send the full product ID. The API matches keywords anywhere in the ID, ignoring case. Weekly and monthly allow 5 GB. Yearly allows 25 GB."
+          }
+        },
+        {
           "name": "Get my user details",
           "request": {
             "method": "GET",
             "url": "{{base_url}}/users/details",
-            "description": "Returns storageFolder, usedBytes, reservedBytes, availableBytes, quotaBytes and totalFiles for the JWT account."
+            "description": "Returns product, storageFolder, usedBytes, reservedBytes, availableBytes, quotaBytes and totalFiles for the JWT account."
           }
         },
         {

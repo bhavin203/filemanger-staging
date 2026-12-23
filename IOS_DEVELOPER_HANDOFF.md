@@ -87,11 +87,52 @@ For both lists, send `cursor=<nextCursor>` with the same filters until `nextCurs
 
 The backend derives the R2 folder from the session, for example `user_ios-test-8472/<uuid>_photo.jpg`. The app uses `parentId` for its folder hierarchy. Read the returned IDs and signed URLs instead of building bucket paths. Storage totals scan the current R2 prefix including nested and manually added objects. File listings and downloads use database records, including older paths.
 
-## Upload one file
+## Upload files and directories together
 
-Send **POST /upload** with the bearer JWT and `multipart/form-data`. Add one non-empty binary part named `file` per selected file, with its original filename and MIME type. Use `application/octet-stream` when unknown. Optionally add a text part named `parentId` containing a folder UUID. Omit this field for root uploads. For a folder tree, gather the files from the native folder picker and send the `folder` JSON manifest with the matching `file` parts as described in the [Postman guide](API_TESTING.md#upload-a-folder-in-one-request-using-a-manifest). In Swift, use the same multipart boundary in the header and encoded body.
+Use the existing **Upload** action. Present one [document picker](https://developer.apple.com/documentation/uikit/providing-access-to-directories) and pass all selected URLs to the same multipart builder. Check mixed selection on the target iOS version and file provider.
 
-Use a fresh UUID in `Idempotency-Key` for each upload request. When retrying, send the same parts in the same order with that key. Expect HTTP 200 with `data[0].state` equal to `COMPLETED`. A single file returns `data[0].nodeId`. Multiple files return `data[0].files` with `name` and `nodeId`. A folder upload returns `data[0].folderId` and `data[0].files` with `path` and `nodeId`.
+```swift
+import UIKit
+import UniformTypeIdentifiers
+
+let picker = UIDocumentPickerViewController(
+    forOpeningContentTypes: [.data, .folder], asCopy: false
+)
+picker.allowsMultipleSelection = true
+// Set picker.delegate and present it from the existing Upload action.
+// In documentPicker(_:didPickDocumentsAt:), pass the URLs to this helper.
+
+func collectUpload(_ urls: [URL], appendFile: (URL, String) throws -> Void) throws {
+    func visit(_ url: URL, path: String) throws {
+        let info = try url.resourceValues(forKeys: [
+            .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey
+        ])
+        if info.isSymbolicLink == true { return }
+        if info.isDirectory == true {
+            let children = try FileManager.default.contentsOfDirectory(
+                at: url, includingPropertiesForKeys: nil
+            )
+            for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                try visit(child, path: path + "/" + child.lastPathComponent)
+            }
+        } else if info.isRegularFile == true {
+            try appendFile(url, path)
+        }
+    }
+
+    for url in urls {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        try visit(url, path: url.lastPathComponent)
+    }
+}
+```
+
+In the callback, read the bytes while access is active. Append a binary part named `file` to the same body with the supplied path as its multipart filename. Use a multipart encoder that preserves forward slashes and safely handles header values. Send the finished body once to **POST /upload** with the bearer JWT. Use the original MIME type or `application/octet-stream`. Omit `parentId` for root uploads or set it to the destination folder UUID. No folder flag or manifest is needed.
+
+For example, selecting a loose JPEG and the Images directory can produce filenames `Image_20261130_154757.jpeg`, `Images/photo.jpg` and `Images/Vacation/beach.jpg`. Sending only the local directory URL or stripping the path loses the hierarchy. Empty directories have no parts. See the [upload test](API_TESTING.md#upload-a-folder-using-file-parts).
+
+Use a fresh UUID in `Idempotency-Key` for each upload request. When retrying, send the same parts in the same order with that key. Expect HTTP 200 with `data[0].state` equal to `COMPLETED`. A single file returns `data[0].nodeId`. Multiple files return `data[0].files` with `name` and `nodeId`. A single folder upload returns `data[0].folderId` and `data[0].files` with `path` and `nodeId`. Mixed selections return paths including the top-level directory names and omit `folderId`.
 
 Multi-file and folder responses include `totalFiles`, `uploadedFiles`, and `remainingFiles`. To show file counts while the server saves files to R2, request `POST /upload?progress=1` and read newline-delimited JSON. Update the UI from each `progress` record. Use the final `result` record's `status` and `response` to finish the upload UI. For the initial transfer to the server, track bytes sent using the upload task's progress. See the [progress test example](API_TESTING.md#check-file-counts-and-live-progress).
 
