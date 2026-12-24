@@ -1,6 +1,6 @@
 import { Pool } from 'pg';
 import { jwtVerify, importSPKI } from 'jose';
-import { S3Client, PutObjectCommand, HeadObjectCommand, DeleteObjectCommand, GetObjectCommand, paginateListObjectsV2 } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, HeadObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, paginateListObjectsV2 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -157,6 +157,26 @@ export async function issueUploadUrl(userId: string, uploadId: string) {
 }
 export async function head(key:string) { return r2.send(new HeadObjectCommand({Bucket:bucket,Key:key})); }
 export async function remove(key:string) { return r2.send(new DeleteObjectCommand({Bucket:bucket,Key:key})); }
+
+export async function removeObjects(keys: string[]) {
+  if (!keys.length) return;
+  requireStorage();
+  try {
+    for (let offset = 0; offset < keys.length; offset += 1000) {
+      const { Errors } = await r2.send(new DeleteObjectsCommand({
+        Bucket: bucket,
+        Delete: {
+          Objects: keys.slice(offset, offset + 1000).map(Key => ({ Key })),
+          Quiet: true,
+        },
+      }));
+      if (Errors?.length) throw new Error('R2 could not delete every object');
+    }
+  } catch {
+    throw new ApiError(502, 'R2_DELETE_FAILED', 'Could not delete all objects from storage. Retry the same selection.');
+  }
+}
+
 export async function signedGet(key: string, previewContentType?: string) {
   return getSignedUrl(r2, new GetObjectCommand({
     Bucket: bucket,

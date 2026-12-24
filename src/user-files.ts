@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { account, body } from './account';
-import { ApiError, db, failure, json, owner, signedGet } from './server';
+import { account, atomic, body } from './account';
+import { ApiError, db, failure, json, owner, removeObjects, requireStorage, signedGet } from './server';
 
 const fileNotFound = () => new ApiError(404, 'NOT_FOUND', 'File not found.');
 const previewContentTypes = new Set([
@@ -104,5 +104,74 @@ export async function downloadFile(req: Request) {
     const file = rows[0];
     const expiresAt = new Date(Date.now() + 300_000);
     return json({ fileId: file.id, fileName: file.name, method: 'GET', url: await signedGet(file.object_key), expiresAt });
+  } catch (error) { return failure(error); }
+}
+
+const deleteInput = z.object({ ids: z.array(z.uuid()).min(1).max(1000) }).strict();
+
+export async function deleteFiles(req: Request) {
+  try {
+    const user = await currentUser(req);
+    const parsed = deleteInput.safeParse(await body(req));
+    if (!parsed.success) {
+      throw new ApiError(400, 'INVALID_INPUT', 'Provide 1 to 1000 file or folder IDs in ids.');
+    }
+    const ids = [...new Set(parsed.data.ids.map(id => id.toLowerCase()))];
+    const nodes = await atomic(async client => {
+      // Serialize tree changes with folder creation, upload reservation and upload completion.
+      const account = await client.query('SELECT 1 FROM storage_accounts WHERE user_id=$1 FOR UPDATE', [user.id]);
+      if (!account.rowCount) throw new ApiError(503, 'STORAGE_UNAVAILABLE', 'Storage account unavailable.');
+
+      const { rows: targets } = await client.query<{ id: string; kind: string; object_key: string | null }>(`
+        WITH RECURSIVE selected AS (
+          SELECT id,kind,object_key FROM nodes
+          WHERE user_id=$1 AND id=ANY($2::uuid[]) AND state IN ('ACTIVE','DELETING')
+          UNION
+          SELECT child.id,child.kind,child.object_key
+          FROM selected parent JOIN nodes child ON child.parent_id=parent.id
+          WHERE child.user_id=$1 AND parent.kind='FOLDER'
+            AND child.state IN ('ACTIVE','DELETING')
+        )
+        SELECT * FROM selected`, [user.id, ids]);
+      const found = new Set(targets.map(row => row.id));
+      if (ids.some(id => !found.has(id))) {
+        throw new ApiError(404, 'NOT_FOUND', 'One or more files or folders were not found.');
+      }
+
+      const targetIds = targets.map(row => row.id);
+      const folderIds = targets.filter(row => row.kind === 'FOLDER').map(row => row.id);
+      const uploads = await client.query(`
+        SELECT 1 FROM uploads WHERE user_id=$1 AND (
+          (parent_id=ANY($2::uuid[]) AND state IN ('PENDING','FINALIZING','CLEANUP_PENDING'))
+          OR (node_id=ANY($3::uuid[]) AND state='COMPLETED' AND last_url_expires_at>clock_timestamp())
+        ) LIMIT 1`, [user.id, folderIds, targetIds]);
+      if (uploads.rowCount) {
+        throw new ApiError(409, 'UPLOAD_IN_PROGRESS', 'Retry after pending uploads are resolved and upload URLs expire.');
+      }
+      if (targets.some(row => row.object_key !== null)) requireStorage();
+
+      // Keep the keys until R2 confirms deletion so the same request can be retried.
+      await client.query(`
+        UPDATE nodes SET state='DELETING'
+        WHERE user_id=$1 AND id=ANY($2::uuid[]) AND state='ACTIVE'`, [user.id, targetIds]);
+      return targets;
+    });
+
+    await removeObjects([...new Set(nodes.flatMap(node => node.object_key === null ? [] : [node.object_key]))]);
+    await atomic(async client => {
+      await client.query('SELECT 1 FROM storage_accounts WHERE user_id=$1 FOR UPDATE', [user.id]);
+      await client.query(`
+        WITH deleted AS (
+          UPDATE nodes SET state='DELETED'
+          WHERE user_id=$1 AND id=ANY($2::uuid[]) AND state='DELETING'
+          RETURNING kind,size_bytes
+        )
+        UPDATE storage_accounts
+        SET used_bytes=GREATEST(0, used_bytes - COALESCE(
+          (SELECT sum(size_bytes) FROM deleted WHERE kind='FILE'), 0
+        ))
+        WHERE user_id=$1`, [user.id, nodes.map(node => node.id)]);
+    });
+    return json({ deletedIds: ids });
   } catch (error) { return failure(error); }
 }

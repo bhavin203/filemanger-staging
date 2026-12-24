@@ -14,6 +14,12 @@
 
 For folder uploads, send **Create folder**, **List folders**, then **Init upload in folder** in place of **Init upload** below. After completion, send **List files in folder**.
 
+### Delete files and folders
+
+Send `DELETE /api/v1/delFiles` with the backend bearer JWT and a JSON body such as `{"ids":["{{file_id}}","{{folder_id}}"]}`. Use IDs from the file and folder lists. The same array accepts one ID, multiple file IDs, multiple folder IDs, or a mix, up to 1,000 IDs. Deleting a folder deletes its nested folders and files.
+
+On success, `data[0].deletedIds` contains the distinct IDs submitted in the request. Check that the items disappear from the lists, their objects are gone from R2, and their bytes are available again. Use disposable test items. Send the same request again to verify HTTP 404 with the `NOT_FOUND` error code. Any missing, already deleted, or other account's ID causes the entire selection to return HTTP 404. HTTP 409 means a selected file still has a valid upload URL or a selected folder contains uploads awaiting completion or cleanup. If R2 deletion fails, retry the same selection.
+
 ## 3. Upload in one request
 
 Select **Upload file** and open **Body → form-data**. Send `POST /upload` with the backend bearer JWT and multipart form-data. Add one **File** part named `file` per selected file. Optionally set `parentId` to a folder UUID for all the files. The API derives each name, MIME type and size. On success, `data[0].state` is `COMPLETED`. A single file returns `data[0].nodeId`. Multiple files return `data[0].files`, with `name` and `nodeId` in part order. For retries, resend the same parts in the same order with the same `Idempotency-Key`. The request body limit including all files and fields is 64 MiB locally and 4.5 MB by default on Vercel. Use the direct upload flow below for larger files. Verify with **List my files** and use a `nodeId` to request a download URL.

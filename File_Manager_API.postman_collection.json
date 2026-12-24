@@ -287,6 +287,24 @@
             },
             "description": "Upload file saves file_id. To download another file, set file_id to its id from List my files."
           }
+        },
+        {
+          "name": "Delete files and folders",
+          "request": {
+            "method": "DELETE",
+            "url": "{{base_url}}/delFiles",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ids\": [\"{{file_id}}\"]\n}"
+            },
+            "description": "Use IDs from the file and folder lists. Add multiple IDs or mix files and folders in the same array. Folders and their contents are deleted recursively. Use disposable test items."
+          }
         }
       ]
     },

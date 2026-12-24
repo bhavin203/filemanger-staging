@@ -57,10 +57,16 @@ export async function completeUpload(user: string, id: string) {
   );
   const upload = claim.rows[0];
   if (!upload) {
-    const result = await db.query('SELECT state,node_id FROM uploads WHERE id=$1 AND user_id=$2', [id, user]);
+    const result = await db.query(`
+      SELECT u.state,u.node_id,n.state AS node_state
+      FROM uploads u LEFT JOIN nodes n ON n.id=u.node_id
+      WHERE u.id=$1 AND u.user_id=$2`, [id, user]);
     const existing = result.rows[0];
     if (!existing) throw new ApiError(404, 'NOT_FOUND', 'Upload not found.');
-    if (existing.state === 'COMPLETED') return json({ nodeId: existing.node_id, state: 'COMPLETED' });
+    if (existing.state === 'COMPLETED') {
+      if (existing.node_state !== 'ACTIVE') throw new ApiError(410, 'FILE_DELETED', 'File is unavailable.');
+      return json({ nodeId: existing.node_id, state: 'COMPLETED' });
+    }
     throw new ApiError(409, 'UPLOAD_NOT_READY', 'Upload is unavailable or still finalizing.');
   }
 

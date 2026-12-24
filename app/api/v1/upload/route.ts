@@ -135,7 +135,12 @@ async function uploadFile(
   if (upload.state === 'PENDING') {
     if (upload.expires_at <= new Date()) throw new ApiError(410, 'UPLOAD_EXPIRED', 'Upload has expired.');
     try {
-      await putObjectOnce(upload.object_key, bytes, contentType);
+      await atomic(async client => {
+        const pending = await client.query(`
+          SELECT 1 FROM uploads
+          WHERE id=$1 AND state='PENDING' AND expires_at>clock_timestamp() FOR UPDATE`, [upload.id]);
+        if (pending.rowCount) await putObjectOnce(upload.object_key, bytes, contentType);
+      });
     } catch (error) {
       if (!retryable) {
         await db.query("UPDATE uploads SET state='CLEANUP_PENDING' WHERE id=$1 AND state='PENDING'", [upload.id]);
@@ -214,6 +219,7 @@ async function uploadBatch(
     [metadata.name, metadata.contentType, checksum])]);
   const ids = new Map([...folders.keys()].map(path => [path, folderId(batch, path)]));
   if (hasFolders) await atomic(async client => {
+    await client.query('SELECT 1 FROM storage_accounts WHERE user_id=$1 FOR UPDATE', [user]);
     const prefix = await uploadStoragePrefix(user, parentId, client);
     const rootPrefix = name ? `${prefix}/${name}` : prefix;
     if (parentId) {
