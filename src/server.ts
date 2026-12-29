@@ -177,12 +177,30 @@ export async function removeObjects(keys: string[]) {
   }
 }
 
-export async function signedGet(key: string, previewContentType?: string) {
+export function attachmentDisposition(fileName: string) {
+  const encoded = encodeURIComponent(fileName)
+    .replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16));
+  return `attachment; filename*=UTF-8''${encoded}`;
+}
+
+export async function readObjectStream(key: string, abortSignal: AbortSignal) {
+  const { Body, ContentLength } = await r2.send(new GetObjectCommand({ Bucket: bucket, Key: key }), { abortSignal });
+  if (!Body) throw new ApiError(502, 'R2_READ_FAILED', 'Could not read the file from storage.');
+  return { stream: Body.transformToWebStream(), size: ContentLength };
+}
+
+export async function signedGet(
+  key: string,
+  previewContentType?: string,
+  options?: { signingDate: Date; expiresIn: number; fileName: string },
+) {
+  const disposition = previewContentType ? 'inline'
+    : options ? attachmentDisposition(options.fileName) : 'attachment';
   return getSignedUrl(r2, new GetObjectCommand({
     Bucket: bucket,
     Key: key,
-    ResponseContentDisposition: previewContentType ? 'inline' : 'attachment',
+    ResponseContentDisposition: disposition,
     ResponseContentType: previewContentType,
-  }), { expiresIn: 300 });
+  }), { expiresIn: options?.expiresIn ?? 300, signingDate: options?.signingDate });
 }
 export function uploadView(row: any) { return { uploadId:row.id,state:row.state,expiresAt:row.expires_at,expectedBytes:String(row.expected_bytes),nodeId:row.node_id }; }

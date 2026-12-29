@@ -2,7 +2,7 @@
 
 ## 1. Prepare the database and collection
 
-- For a new Neon database, apply migrations 001–007 in order. For an existing staging database, apply only its missing migrations. Migration 006 copies assigned quota to `storage_accounts` and removes the old subscription and login tables. Back up any subscription records you need before running it.
+- For a new Neon database, apply migrations 001–011 in order. For an existing staging database, apply only its missing migrations. Migration 006 copies assigned quota to `storage_accounts` and removes the old subscription and login tables. Back up any subscription records you need before running it.
 - Import [File_Manager_API.postman_collection.json](File_Manager_API.postman_collection.json). Select a private Postman environment. Set `base_url` to `http://localhost:3000/api/v1` for local development, or use the deployed HTTPS URL ending in `/api/v1` after deploying the matching code.
 
 ## 2. Start with Login
@@ -13,6 +13,25 @@
 4. Send the file and user requests. They inherit the backend JWT from the collection. Use **Refresh token** immediately or after expiry. Send only `{"authid":"{{authid}}"}` on the same host with cookies enabled. Run Login first in the selected private environment. The collection sends the saved credential as the fm_refresh cookie and rotates it after refresh. Postman saves the new 24-hour JWT. Login again if the cookie is missing or revoked.
 
 For folder uploads, send **Create folder**, **List folders**, then **Init upload in folder** in place of **Init upload** below. After completion, send **List files in folder**.
+
+### Share a folder
+
+A link gives anyone who has it read-only access to the selected folder and its current contents at every depth. A subfolder link starts at that subfolder and covers its descendants. New active files and subfolders appear in existing links. Deleted items disappear.
+
+| Request | Authentication | Input and output |
+|---|---|---|
+| `POST /api/v1/folder-shares` | Owner bearer JWT | Send `{"folderId":"<folder UUID>"}`. Optionally send `expiresInSeconds` from 60 to 2592000. The default is 604800 seconds (7 days). HTTP 201 returns `data[0]` with `shareId`, `folderId`, `shareUrl`, `downloadUrl`, `apiPath`, and `expiresAt`. Copy `downloadUrl` for a direct ZIP download or `shareUrl` for browser navigation. |
+| `GET /api/v1/shares/{token}` | Share token in URL | Open `apiPath` from the create response. Returns `rootFolderId`, `folder` (`id`, `name`, `parentId`), `entries`, `nextCursor`, and `expiresAt` in `data[0]`. Each entry has `id`, `name`, `kind` (`FILE` or `FOLDER`), `sizeBytes`, and `contentType`. |
+| `POST /api/v1/shares/{token}/download-url` | Share token in URL | Send `{"fileId":"<file entry UUID>"}`. Returns `fileId`, `fileName`, `method`, `url`, and `expiresAt` in `data[0]`. GET the signed R2 URL directly. |
+| `DELETE /api/v1/folder-shares/{id}` | Owner bearer JWT | Use `shareId` as `id`. Returns `data[0]` with `shareId` and `revoked: true`. Repeating the request as the owner succeeds. |
+
+All four endpoints use the existing `{isError,data,message}` envelope. Timestamps are Unix seconds. At the share root, `folder.parentId` is `""`. Missing size and content type are also `""`. To enter a folder, pass its entry ID as `?parentId=<id>`. The listing returns one level at a time. Use `limit=1` through `100` (default 50) and carry the same `parentId` with `cursor=<nextCursor>` until `nextCursor` is `""`.
+
+The iOS Share button only needs the create request. In Postman, run **Create folder share** and then **Download shared folder ZIP** to test the recipient's link, or paste `data[0].downloadUrl` into a browser. This link returns a ZIP attachment with the selected folder as its root, including nested folders, empty folders, and files. Open it without a bearer token. Downloading the whole folder streams the files from R2 through the API server, so deployment request-duration limits apply. After revocation or expiry, a new request for the ZIP returns HTTP 404.
+
+1. Share a main folder that has a file and at least two levels of nested folders. Open `shareUrl` in a browser and use **Browse shared folder** and **Browse shared subfolder** in Postman. Request **Download shared file** with an ID discovered in the listing.
+2. Set `folder_id` to a subfolder ID and create a new share. Verify its root has an empty `parentId`. Requests for a parent or sibling folder or a file outside the selected subtree return HTTP 404.
+3. Revoke the share. Browsing and requesting new download URLs now return HTTP 404. An R2 URL issued before revocation can work until its expiry, up to five minutes and bounded by the share expiry.
 
 ### Delete files and folders
 

@@ -309,6 +309,82 @@
       ]
     },
     {
+      "name": "Folder sharing",
+      "item": [
+        {
+          "name": "Create folder share",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/folder-shares",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"folderId\": \"{{folder_id}}\"\n}" },
+            "description": "Set folder_id to the main folder or subfolder you want to share. Copy folder_share_download_url for a direct ZIP or folder_share_url to browse."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const share = pm.response.json().data[0];",
+                  "  pm.environment.set('folder_share_id', share.shareId);",
+                  "  pm.environment.set('folder_share_url', share.shareUrl);",
+                  "  pm.environment.set('folder_share_download_url', share.downloadUrl);",
+                  "  pm.environment.set('folder_share_token', share.apiPath.split('/').pop());",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download shared folder ZIP",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": "{{folder_share_download_url}}",
+            "description": "The same link a recipient opens. Use Send and Download to save the ZIP."
+          }
+        },
+        {
+          "name": "Browse shared folder",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": "{{base_url}}/shares/{{folder_share_token}}"
+          }
+        },
+        {
+          "name": "Browse shared subfolder",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": "{{base_url}}/shares/{{folder_share_token}}?parentId={{shared_subfolder_id}}",
+            "description": "Set shared_subfolder_id to a FOLDER entry ID from the previous page."
+          }
+        },
+        {
+          "name": "Download shared file",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "url": "{{base_url}}/shares/{{folder_share_token}}/download-url",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"fileId\": \"{{shared_file_id}}\"\n}" },
+            "description": "Set shared_file_id to a FILE entry ID and GET data[0].url from the response."
+          }
+        },
+        {
+          "name": "Revoke folder share",
+          "request": {
+            "method": "DELETE",
+            "url": "{{base_url}}/folder-shares/{{folder_share_id}}"
+          }
+        }
+      ]
+    },
+    {
       "name": "Folders",
       "item": [
         {

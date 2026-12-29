@@ -85,6 +85,8 @@ Decode both login and refresh as `APIResponse<Session>`. Login also includes a `
 
 For both lists, send `cursor=<nextCursor>` with the same filters until `nextCursor` is `""`. File IDs come from `files[].id` or the completed upload's `nodeId`. Prefer IDs when filenames repeat.
 
+For a folder’s **Share** action, make one call to `POST /folder-shares` with `{"folderId":"<selected folder UUID>"}`. Present `data[0].downloadUrl` in the system share sheet as a URL. When the recipient opens that URL, the browser downloads a ZIP of the selected folder and all its files and subfolders. Use the same request for a top-level folder or a subfolder. Share `data[0].shareUrl` if the recipient should browse in a web page. The other endpoints are only needed for custom browsing, single-file download, or revocation. See the [folder share API guide](API_TESTING.md#share-a-folder).
+
 The backend derives the R2 folder from the session, for example `user_ios-test-8472/<uuid>_photo.jpg`. The app uses `parentId` for its folder hierarchy. Read the returned IDs and signed URLs instead of building bucket paths. Storage totals scan the current R2 prefix including nested and manually added objects. File listings and downloads use database records, including older paths.
 
 ## Upload files and directories together
