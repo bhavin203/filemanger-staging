@@ -1,25 +1,33 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { readSharedFolder } from '../../../src/folder-shares';
+import { readSharedItem } from '../../../src/folder-shares';
 import { ApiError } from '../../../src/server';
 
 export const metadata: Metadata = {
-  title: 'Shared folder',
+  title: 'Shared item',
   robots: { index: false, follow: false },
   referrer: 'no-referrer',
 };
 
-export default async function SharedFolderPage({ params, searchParams }: {
+export default async function SharedItemPage({ params, searchParams }: {
   params: Promise<{ token: string }>;
   searchParams: Promise<{ parentId?: string | string[]; cursor?: string | string[] }>;
 }) {
   const { token } = await params;
   const { parentId, cursor } = await searchParams;
-  const page = await readSharedFolder(token, parentId ?? null, cursor ?? null).catch(error => {
+  const page = await readSharedItem(token, parentId ?? null, cursor ?? null).catch(error => {
     if (error instanceof ApiError && error.status < 500) notFound();
     throw error;
   });
   const sharePath = `/s/${token}`;
+  if (page.file) {
+    return (
+      <main style={{ maxWidth: 680, margin: '48px auto', padding: '0 24px', overflowWrap: 'anywhere' }}>
+        <h1>{page.file.name}</h1>
+        <a href={`${sharePath}/download/${page.file.id}`}>Download file</a>
+      </main>
+    );
+  }
   const folderPath = (id: string) => id === page.rootFolderId ? sharePath : `${sharePath}?parentId=${id}`;
   const nextPageParams = new URLSearchParams({ parentId: page.folder.id, cursor: page.nextCursor ?? '' });
 

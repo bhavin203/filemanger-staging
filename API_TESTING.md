@@ -14,23 +14,36 @@
 
 For folder uploads, send **Create folder**, **List folders**, then **Init upload in folder** in place of **Init upload** below. After completion, send **List files in folder**.
 
+### Share a file or folder
+
+Send `POST /api/v1/folder-shares` with the owner bearer JWT and `{"id":"<selected item UUID>"}`. Use the selected row's `id` from the file or folder list. The server looks up the item type.
+
+| Item | Request body | Result |
+|---|---|---|
+| File | `{"id":"<file UUID>"}` | A browser page and a direct download link for the selected file, both valid for 7 days. |
+| Folder | `{"id":"<folder UUID>"}` | A ZIP download URL for the selected folder and its descendants valid for 7 days. |
+
+Both return HTTP 201 with the same fields in `data[0]` (`id`, `name`, `kind`, `shareId`, `shareUrl`, `downloadUrl`, `apiPath`, and `expiresAt`). `kind` is `FILE` or `FOLDER`, and `expiresAt` is in Unix seconds. Open `shareUrl` to view the item in a browser. Opening a file's `downloadUrl` redirects to a fresh R2 URL that lasts up to five minutes, bounded by the share's expiration. Call `DELETE /api/v1/folder-shares/{shareId}` to revoke either kind of share.
+
+A missing or invalid ID returns HTTP 400. An item that doesn't exist or belongs to another account returns HTTP 404. In Postman, set `item_id` and run **Create share link**. For a file, open the returned `shareUrl` and choose **Download file**. Check that opening `downloadUrl` skips the page and downloads the same file.
+
 ### Share a folder
 
 A link gives anyone who has it read-only access to the selected folder and its current contents at every depth. A subfolder link starts at that subfolder and covers its descendants. New active files and subfolders appear in existing links. Deleted items disappear.
 
 | Request | Authentication | Input and output |
 |---|---|---|
-| `POST /api/v1/folder-shares` | Owner bearer JWT | Send `{"folderId":"<folder UUID>"}`. Optionally send `expiresInSeconds` from 60 to 2592000. The default is 604800 seconds (7 days). HTTP 201 returns `data[0]` with `shareId`, `folderId`, `shareUrl`, `downloadUrl`, `apiPath`, and `expiresAt`. Copy `downloadUrl` for a direct ZIP download or `shareUrl` for browser navigation. |
-| `GET /api/v1/shares/{token}` | Share token in URL | Open `apiPath` from the create response. Returns `rootFolderId`, `folder` (`id`, `name`, `parentId`), `entries`, `nextCursor`, and `expiresAt` in `data[0]`. Each entry has `id`, `name`, `kind` (`FILE` or `FOLDER`), `sizeBytes`, and `contentType`. |
+| `POST /api/v1/folder-shares` | Owner bearer JWT | Send `{"id":"<folder UUID>"}` for the shared response format above. Existing clients can still send `folderId` with optional `expiresInSeconds` from 60 to 2592000 to receive the original folder response format. |
+| `GET /api/v1/shares/{token}` | Share token in URL | Open `apiPath` from the create response. For a file share, returns `file` (`id`, `name`, `sizeBytes`, `contentType`) and `expiresAt`. For a folder share, returns `rootFolderId`, `folder` (`id`, `name`, `parentId`), `entries`, `nextCursor`, and `expiresAt`. Each entry has `id`, `name`, `kind`, `sizeBytes`, and `contentType`. |
 | `POST /api/v1/shares/{token}/download-url` | Share token in URL | Send `{"fileId":"<file entry UUID>"}`. Returns `fileId`, `fileName`, `method`, `url`, and `expiresAt` in `data[0]`. GET the signed R2 URL directly. |
 | `DELETE /api/v1/folder-shares/{id}` | Owner bearer JWT | Use `shareId` as `id`. Returns `data[0]` with `shareId` and `revoked: true`. Repeating the request as the owner succeeds. |
 
 All four endpoints use the existing `{isError,data,message}` envelope. Timestamps are Unix seconds. At the share root, `folder.parentId` is `""`. Missing size and content type are also `""`. To enter a folder, pass its entry ID as `?parentId=<id>`. The listing returns one level at a time. Use `limit=1` through `100` (default 50) and carry the same `parentId` with `cursor=<nextCursor>` until `nextCursor` is `""`.
 
-The iOS Share button only needs the create request. In Postman, run **Create folder share** and then **Download shared folder ZIP** to test the recipient's link, or paste `data[0].downloadUrl` into a browser. This link returns a ZIP attachment with the selected folder as its root, including nested folders, empty folders, and files. Open it without a bearer token. Downloading the whole folder streams the files from R2 through the API server, so deployment request-duration limits apply. After revocation or expiry, a new request for the ZIP returns HTTP 404.
+The iOS Share button only needs the create request. In Postman, run **Create share link** with a folder ID and then **Download shared folder ZIP** to test the recipient's link, or paste `data[0].downloadUrl` into a browser. This link returns a ZIP attachment with the selected folder as its root, including nested folders, empty folders, and files. Open it without a bearer token. Downloading the whole folder streams the files from R2 through the API server, so deployment request-duration limits apply. After revocation or expiry, a new request for the ZIP returns HTTP 404.
 
 1. Share a main folder that has a file and at least two levels of nested folders. Open `shareUrl` in a browser and use **Browse shared folder** and **Browse shared subfolder** in Postman. Request **Download shared file** with an ID discovered in the listing.
-2. Set `folder_id` to a subfolder ID and create a new share. Verify its root has an empty `parentId`. Requests for a parent or sibling folder or a file outside the selected subtree return HTTP 404.
+2. Set `item_id` to a subfolder ID and create a new share. Verify its root has an empty `parentId`. Requests for a parent or sibling folder or a file outside the selected subtree return HTTP 404.
 3. Revoke the share. Browsing and requesting new download URLs now return HTTP 404. An R2 URL issued before revocation can work until its expiry, up to five minutes and bounded by the share expiry.
 
 ### Delete files and folders

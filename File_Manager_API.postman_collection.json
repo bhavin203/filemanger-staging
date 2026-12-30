@@ -309,16 +309,16 @@
       ]
     },
     {
-      "name": "Folder sharing",
+      "name": "Sharing",
       "item": [
         {
-          "name": "Create folder share",
+          "name": "Create share link",
           "request": {
             "method": "POST",
             "url": "{{base_url}}/folder-shares",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"folderId\": \"{{folder_id}}\"\n}" },
-            "description": "Set folder_id to the main folder or subfolder you want to share. Copy folder_share_download_url for a direct ZIP or folder_share_url to browse."
+            "body": { "mode": "raw", "raw": "{\n  \"id\": \"{{item_id}}\"\n}" },
+            "description": "Set item_id to the selected file or folder UUID. Copy data[0].shareUrl to open the item in a browser or data[0].downloadUrl to download it directly."
           },
           "event": [
             {
@@ -328,10 +328,14 @@
                 "exec": [
                   "if (pm.response.code === 201) {",
                   "  const share = pm.response.json().data[0];",
-                  "  pm.environment.set('folder_share_id', share.shareId);",
-                  "  pm.environment.set('folder_share_url', share.shareUrl);",
-                  "  pm.environment.set('folder_share_download_url', share.downloadUrl);",
-                  "  pm.environment.set('folder_share_token', share.apiPath.split('/').pop());",
+                  "  pm.environment.set('share_id', share.shareId);",
+                  "  pm.environment.set('share_url', share.shareUrl);",
+                  "  pm.environment.set('share_download_url', share.downloadUrl);",
+                  "  if (share.kind === 'FOLDER') {",
+                  "    pm.environment.set('folder_share_url', share.shareUrl);",
+                  "    pm.environment.set('folder_share_download_url', share.downloadUrl);",
+                  "    pm.environment.set('folder_share_token', share.apiPath.split('/').pop());",
+                  "  }",
                   "}"
                 ]
               }
@@ -376,10 +380,10 @@
           }
         },
         {
-          "name": "Revoke folder share",
+          "name": "Revoke share",
           "request": {
             "method": "DELETE",
-            "url": "{{base_url}}/folder-shares/{{folder_share_id}}"
+            "url": "{{base_url}}/folder-shares/{{share_id}}"
           }
         }
       ]
